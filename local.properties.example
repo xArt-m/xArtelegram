@@ -1,0 +1,8 @@
+# Copy to local.properties and fill these values locally. Never commit local.properties.
+# Android SDK path (example):
+sdk.dir=/absolute/path/to/Android/Sdk
+
+# Obtain fresh Telegram API credentials from https://my.telegram.org
+# Do not reuse credentials that have been publicly exposed.
+TELEGRAM_API_ID=YOUR_NEW_API_ID
+TELEGRAM_API_HASH=YOUR_NEW_API_HASH

@@ -1,0 +1,31 @@
+==> TMessagesProj/jni/mtproto-engine
+==> TMessagesProj/jni/td
+==> TMessagesProj/jni/tgcalls
+==> TMessagesProj/jni/third_party/absl
+==> TMessagesProj/jni/third_party/boost-regex
+==> TMessagesProj/jni/third_party/boringssl
+==> TMessagesProj/jni/third_party/dav1d
+==> TMessagesProj/jni/third_party/ffmpeg
+==> TMessagesProj/jni/third_party/libprisma
+==> TMessagesProj/jni/third_party/libsrtp
+==> TMessagesProj/jni/third_party/libvpx
+==> TMessagesProj/jni/third_party/libyuv
+==> TMessagesProj/jni/third_party/openh264
+==> TMessagesProj/jni/third_party/sframe
+==> TMessagesProj/jni/third_party/sqlite
+==> TMessagesProj/jni/third_party/xiph/ogg
+==> TMessagesProj/jni/third_party/xiph/opus
+==> TMessagesProj/jni/third_party/xiph/opusfile
+==> TMessagesProj/jni/tinyasr
+==> TMessagesProj/jni/tinylid
+==> TMessagesProj/jni/tlottie
+==> TMessagesProj/jni/twidget/nova-safe
+Skipping submodule 'tests/test262'
+==> TMessagesProj/jni/twidget/twidget
+==> TMessagesProj/jni/twidget/widget-sandbox
+Skipping submodule 'packages/ios/Sources/CQuickJS/quickjs/test262'
+==> TMessagesProj/jni/voip/webrtc
+==> TMessagesProj/jni/wallet-engine
+==> TMessagesProj_Modules/jlatexmath
+==> TMessagesProj_Modules/media
+All dependencies ready.
