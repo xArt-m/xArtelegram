@@ -22,6 +22,19 @@ jobs:
           df -h /
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo rm -rf /usr/local/share/powershell /usr/local/share/chromium /usr/local/share/chromedriver /usr/local/share/boost /usr/share/swift
+          case "${JAVA_HOME:-}/" in
+            /usr/lib/jvm/*) echo "Preserving active system JDK: $JAVA_HOME" ;;
+            *) sudo rm -rf /usr/lib/jvm ;;
+          esac
+          if [ -n "${RUNNER_TOOL_CACHE:-}" ] && [ -d "$RUNNER_TOOL_CACHE" ]; then
+            for tool_dir in "$RUNNER_TOOL_CACHE"/*; do
+              [ -d "$tool_dir" ] || continue
+              case "${JAVA_HOME:-}/" in
+                "$tool_dir/"*) echo "Preserving active Java tool cache: $tool_dir" ;;
+                *) sudo rm -rf "$tool_dir" ;;
+              esac
+            done
+          fi
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
           if command -v docker >/dev/null 2>&1; then
@@ -55,7 +68,8 @@ jobs:
           available_gib=$((available_kb / 1024 / 1024))
           echo "Available before Gradle: ${available_gib} GiB"
           if [ "$available_gib" -lt 40 ]; then
-            echo "::error::Less than 40 GiB remain before the native build; the four-ABI APK needs more disk headroom."
+            disk_state=$(df -h / | tail -n 1 | tr -s ' ')
+            echo "::error::Only ${available_gib} GiB remain before Gradle (40 GiB required); disk: ${disk_state}"
             exit 1
           fi
       - name: Add Firebase config (only with a secret)
