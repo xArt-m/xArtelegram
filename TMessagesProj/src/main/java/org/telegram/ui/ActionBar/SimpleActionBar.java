@@ -75,6 +75,10 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
 
     private final BackButtonView backButton;
     private final TitleLayout titleLayout;
+    /** Large title in the extra header band, shown on the root iOS-style tabs. */
+    @Nullable
+    private TextView largeTitleView;
+    private int extraContentTopHeight;
     private SimpleActionBarMenu menu;
     private SimpleActionBarMenu actionMode;
     private AnimatedTextView actionModeTitle;
@@ -787,6 +791,62 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         }
     }
 
+    /** Adds a localized iOS-style large title below the navigation row. */
+    public void setLargeTitleText(@Nullable CharSequence title) {
+        if (TextUtils.isEmpty(title)) {
+            if (largeTitleView != null) {
+                removeView(largeTitleView);
+                largeTitleView = null;
+            }
+            extraContentTopHeight = 0;
+            setExtraHeight(dp(6));
+            setTitlesAlpha(1f);
+            return;
+        }
+        if (largeTitleView == null) {
+            largeTitleView = new TextView(getContext());
+            largeTitleView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            largeTitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
+            largeTitleView.setTypeface(AndroidUtilities.bold());
+            largeTitleView.setIncludeFontPadding(false);
+            largeTitleView.setSingleLine(true);
+            largeTitleView.setEllipsize(TextUtils.TruncateAt.END);
+            largeTitleView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+            ThemeBind.textColor(largeTitleView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48), Gravity.BOTTOM | Gravity.START);
+            lp.leftMargin = dp(16);
+            lp.rightMargin = dp(16);
+            lp.bottomMargin = dp(6);
+            addView(largeTitleView, lp);
+            extraContentTopHeight = dp(52);
+            setLargeTitleCollapseProgress(0f);
+        }
+        largeTitleView.setText(title);
+        extraContentTopHeight = dp(52);
+        setExtraHeight(dp(6) + extraContentTopHeight);
+        setLargeTitleCollapseProgress(0f);
+    }
+
+    public boolean hasLargeTitle() {
+        return largeTitleView != null;
+    }
+
+    /** Crossfades the large title into the compact navigation title while scrolling. */
+    public void setLargeTitleCollapseProgress(float progress) {
+        final float p = Math.max(0f, Math.min(1f, progress));
+        setTitlesAlpha(p);
+        if (largeTitleView != null) {
+            largeTitleView.setAlpha(1f - p);
+            largeTitleView.setTranslationY(-dp(56) * p);
+            largeTitleView.setVisibility(p < 0.999f ? VISIBLE : INVISIBLE);
+        }
+    }
+
+    /** Height reserved in a simple-glass list below its navigation row for the large title. */
+    public int getExtraContentTopHeight() {
+        return extraContentTopHeight;
+    }
+
     public int getExtraHeight() {
         return extraHeight;
     }
@@ -870,7 +930,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     }
 
     private boolean isOwnChild(View child) {
-        return child == backButton || child == titleLayout || child == menu || child == actionMode || child == actionModeTitle || child == actionModeSubtitle || child == searchLayout || child == doneButton || child == searchCloseButton;
+        return child == backButton || child == titleLayout || child == largeTitleView || child == menu || child == actionMode || child == actionModeTitle || child == actionModeSubtitle || child == searchLayout || child == doneButton || child == searchCloseButton;
     }
 
     @Override

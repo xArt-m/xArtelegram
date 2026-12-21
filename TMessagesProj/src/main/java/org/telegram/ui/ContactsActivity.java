@@ -129,6 +129,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private FragmentFloatingButton floatingButton;
     private boolean floatingButtonVisibleByScroll = true;
     private SizeNotifierFrameLayout contentView;
+    private float largeTitleScrollDistance;
+    private boolean largeTitleScrollInitialized;
 
     private boolean searchWas;
     private boolean searching;
@@ -168,6 +170,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     private final static int search_button = 0;
     private final static int sort_button = 1;
+    private final static int add_contact_button = 2;
 
     private final static int delete = 100;
 
@@ -250,6 +253,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     public View createView(Context context) {
         searching = false;
         searchWas = false;
+        largeTitleScrollDistance = 0;
+        largeTitleScrollInitialized = false;
 
         if (destroyAfterSelect) {
             if (returnAsResult) {
@@ -259,6 +264,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         } else {
             simpleActionBar.setTitle(getString(R.string.Contacts));
+        }
+        if (hasMainTabs && !destroyAfterSelect) {
+            simpleActionBar.setLargeTitleText(getString(R.string.Contacts));
         }
 
         if (!hasMainTabs) {
@@ -291,6 +299,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             @Override
             public void onSearchExpand() {
                 searching = true;
+                if (simpleActionBar.hasLargeTitle()) {
+                    simpleActionBar.setLargeTitleCollapseProgress(1f);
+                }
                 checkUi_floatingButtonVisible();
             }
 
@@ -305,6 +316,15 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 listViewAdapter.notifyDataSetChanged();
                 listView.setFastScrollVisible(true);
                 listView.setVerticalScrollBarEnabled(false);
+                if (simpleActionBar.hasLargeTitle()) {
+                    if (!listView.canScrollVertically(-1)) {
+                        largeTitleScrollDistance = 0;
+                    } else if (!largeTitleScrollInitialized) {
+                        largeTitleScrollDistance = dp(56);
+                    }
+                    largeTitleScrollInitialized = true;
+                    simpleActionBar.setLargeTitleCollapseProgress(largeTitleScrollDistance / dp(56));
+                }
                 checkUi_floatingButtonVisible();
             }
 
@@ -341,6 +361,17 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         if (!createSecretChat && !returnAsResult) {
             sortItem = menu.addItem(sort_button, sortByName ? R.drawable.msg_contacts_time : R.drawable.msg_contacts_name);
             sortItem.setContentDescription(getString(R.string.AccDescrContactSorting));
+        }
+        if (hasMainTabs && !destroyAfterSelect && !createSecretChat && !returnAsResult) {
+            SimpleActionBarMenuItem addContactItem = menu.addItem(add_contact_button, R.drawable.msg_contact_add);
+            addContactItem.setContentDescription(getString(R.string.NewContact));
+            addContactItem.setOnClickListener(v -> {
+                if (MessagesController.getInstance(currentAccount).isFrozen()) {
+                    AccountFrozenAlert.show(currentAccount);
+                    return;
+                }
+                new NewContactBottomSheet(ContactsActivity.this, getContext()).show();
+            });
         }
 
         listView = new RecyclerListView(context);
@@ -749,6 +780,22 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (simpleActionBar.hasLargeTitle()) {
+                    if (searching) {
+                        simpleActionBar.setLargeTitleCollapseProgress(1f);
+                    } else {
+                        if (!largeTitleScrollInitialized) {
+                            largeTitleScrollDistance = dy <= 0 && recyclerView.canScrollVertically(-1) ? dp(56) : 0;
+                            largeTitleScrollInitialized = true;
+                        }
+                        if (!recyclerView.canScrollVertically(-1)) {
+                            largeTitleScrollDistance = 0;
+                        } else {
+                            largeTitleScrollDistance = Math.max(0, Math.min(dp(56), largeTitleScrollDistance + dy));
+                        }
+                        simpleActionBar.setLargeTitleCollapseProgress(largeTitleScrollDistance / dp(56));
+                    }
+                }
                 if (floatingButton != null && !searching) {
                     boolean goingDown = dy > 0;
                     if (dy != 0 && scrollUpdated && (goingDown || scrollingManually)) {
@@ -760,7 +807,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         });
 
-        if (!createSecretChat && !returnAsResult) {
+        if (!createSecretChat && !returnAsResult && !hasMainTabs) {
             floatingButton = new FragmentFloatingButton(context, resourceProvider);
             contentView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
             floatingButton.setOnClickListener(v -> {
@@ -1367,7 +1414,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private int statusBarInset;
 
     private void checkUi_listViewPadding() {
-        BaseFragmentSimpleGlass.setListViewParams(listView, statusBarInset, navigationBarHeight, ActionBar.getCurrentActionBarHeight(), additionNavigationBarHeight);
+        final int contentTop = ActionBar.getCurrentActionBarHeight() + (simpleActionBar != null ? simpleActionBar.getExtraContentTopHeight() : 0);
+        BaseFragmentSimpleGlass.setListViewParams(listView, statusBarInset, navigationBarHeight, contentTop, additionNavigationBarHeight);
     }
 
     private boolean lastIsEmpty;

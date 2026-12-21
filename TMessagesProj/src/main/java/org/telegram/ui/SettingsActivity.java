@@ -262,6 +262,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         leftButtonIsBack = true; // the view may be rebuilt (theme, language): checkUi_menuItems swaps it to QR again
         simpleActionBar.setTitle(getString(R.string.Settings));
+        if (hasMainTabs) {
+            simpleActionBar.setLargeTitleText(getString(R.string.Settings));
+        }
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -324,7 +327,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         listView.adapter.setApplyBackground(false);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
-        BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, dp(12), additionNavigationBarHeight);
+        final int listTopPadding = dp(12) + (simpleActionBar != null ? simpleActionBar.getExtraContentTopHeight() : 0);
+        BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, listTopPadding, additionNavigationBarHeight);
         listView.setClipToPadding(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -366,7 +370,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 updateAvatarHide();
             }
         };
-        topView.addView(avatarTouchView, LayoutHelper.createFrame(120, 120, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 23 - 12, 0, 0));
+        topView.addView(avatarTouchView, LayoutHelper.createFrame(120, 120, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 23 - 12 + getLargeTitleProfileOffset(), 0, 0));
         avatarTouchView.setOnClickListener(v -> {
             TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).getClientUserId());
             if (user == null) {
@@ -446,14 +450,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         titleView.setGravity(Gravity.CENTER);
         titleView.setSingleLine();
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        topView.addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 16, 138.333f - 12, 16, 0));
+        topView.addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 16, 138.333f - 12 + getLargeTitleProfileOffset(), 16, 0));
 
         subtitleView = new TextView(context);
         subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         subtitleView.setGravity(Gravity.CENTER);
         subtitleView.setSingleLine();
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
-        topView.addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 168 - 12, 0, 0));
+        topView.addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 168 - 12 + getLargeTitleProfileOffset(), 0, 0));
 
         versionView = new TextView(context);
         versionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -614,10 +618,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     }
 
     private void setActionBarVisibilityFactor(float factor) {
-        simpleActionBar.setTitlesAlpha(factor);
+        simpleActionBar.setLargeTitleCollapseProgress(factor);
         if (actionBarFadeView != null) {
             actionBarFadeView.setAlpha(factor);
         }
+    }
+
+    /**
+     * Keeps the account card below the added large title without changing the compact screen's original spacing.
+     */
+    private int getLargeTitleProfileOffset() {
+        return hasMainTabs ? 24 : 0;
     }
 
     /**
@@ -704,7 +715,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private void updateActionBarFadeHeight(int insetTop) {
         if (actionBarFadeView == null) return;
-        int height = insetTop + ActionBar.getCurrentActionBarHeight();
+        int height = insetTop + ActionBar.getCurrentActionBarHeight() + (simpleActionBar != null ? simpleActionBar.getExtraContentTopHeight() : 0);
         ViewGroup.LayoutParams params = actionBarFadeView.getLayoutParams();
         if (params.height != height) {
             params.height = height;
@@ -720,7 +731,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             return;
         }
 
-        items.add(UItem.asCustomShadow(topView, 200 - 12));
+        items.add(UItem.asCustomShadow(topView, 200 - 12 + getLargeTitleProfileOffset()));
 
         accountNumbers.clear();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -1071,7 +1082,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         final Insets systemInsets = AndroidUtilities.getDefaultWindowInsets(insets, false);
         navigationBarHeight = systemInsets.bottom;
         updateActionBarFadeHeight(systemInsets.top);
-        BaseFragmentSimpleGlass.setListViewParams(listView, systemInsets.top, systemInsets.bottom, dp(12), additionNavigationBarHeight);
+        final int listTopPadding = dp(12) + (simpleActionBar != null ? simpleActionBar.getExtraContentTopHeight() : 0);
+        BaseFragmentSimpleGlass.setListViewParams(listView, systemInsets.top, systemInsets.bottom, listTopPadding, additionNavigationBarHeight);
         return WindowInsetsCompat.CONSUMED;
     }
 

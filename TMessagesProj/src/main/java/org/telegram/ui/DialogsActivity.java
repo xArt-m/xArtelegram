@@ -347,6 +347,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public boolean hasOnlySlefStories = false;
     private boolean animateToHasStories = false;
     private float scrollYOffset;
+    private TextView largeChatsTitleView;
+    private float largeChatsTitleCollapseProgress;
+    private float largeChatsTitleScrollDistance;
+    private boolean largeChatsTitleScrollInitialized;
     private boolean actionModeFullyShowed;
     private int actionModeAdditionalHeight;
     private boolean invalidateScrollY = true;
@@ -857,7 +861,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         public int getActionBarFullHeight() {
-            float h = actionBar.getHeight();
+            float h = actionBar.getHeight() - getLargeChatsTitleCollapseOffset();
             float rightSlidingProgress = 0f;
             if (rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment()) {
                 rightSlidingProgress = rightSlidingDialogContainer.openedProgress;
@@ -1024,7 +1028,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         drawBlurRect(canvas, 0, blurBounds, actionBarSearchPaint);
                     }
                     if (fragmentSearchField != null) {
-                        fragmentSearchField.setTranslationY(top + actionBarHeight - (actionBar.getHeight() + (filterTabsView != null ? filterTabsView.getMeasuredHeight() : 0)) + getSearchFieldAdditionOffset());
+                        fragmentSearchField.setTranslationY(top + actionBarHeight - (getActionBarContentBottom() + (filterTabsView != null ? filterTabsView.getMeasuredHeight() : 0)) + getSearchFieldAdditionOffset());
                     }
                 }
             } else if (!inPreviewMode) {
@@ -1037,8 +1041,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     drawBlurRect(canvas, 0, blurBounds, actionBarDefaultPaint);
                 }
             }
-            tabsYOffset = 0;
-            storiesYOffset = 0;
+            // In the regular list, scrollYOffset already follows the list's scroll delta; avoid applying the title offset twice.
+            // Search content is pinned independently, so move its tabs up with the collapsed large-title band.
+            tabsYOffset = searching ? -getLargeChatsTitleCollapseOffset() : 0;
+            storiesYOffset = tabsYOffset;
             tabsYOffset -= Math.min(
                 dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + dp(SEARCH_FIELD_HEIGHT) + scrollYOffset,
                 progressToActionMode * (dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + dp(SEARCH_FIELD_HEIGHT))
@@ -1149,7 +1155,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (child instanceof DatabaseMigrationHint) {
                     int contentWidthSpec = View.MeasureSpec.makeMeasureSpec(widthSize, View.MeasureSpec.EXACTLY);
                     int h = View.MeasureSpec.getSize(heightMeasureSpec);
-                    int contentHeightSpec = View.MeasureSpec.makeMeasureSpec(Math.max(dp(10), h + dp(2) - actionBar.getMeasuredHeight()), View.MeasureSpec.EXACTLY);
+                    int contentHeightSpec = View.MeasureSpec.makeMeasureSpec(Math.max(dp(10), h + dp(2) - getActionBarContentBottom()), View.MeasureSpec.EXACTLY);
                     child.measure(contentWidthSpec, contentHeightSpec);
                 } else if (child instanceof ViewPage) {
                     int contentWidthSpec = View.MeasureSpec.makeMeasureSpec(widthSize, View.MeasureSpec.EXACTLY);
@@ -1181,7 +1187,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     checkUi_searchPagesPaddings(true);
                     child.measure(contentWidthSpec, contentHeightSpec);
                     child.setPivotX(child.getMeasuredWidth() / 2f);
-                    AndroidUtilities.rectTmp2.set(0, actionBar.getMeasuredHeight() + dp(ADDITIONAL_LIST_HEIGHT_DP) - dp(2), child.getMeasuredWidth(), child.getMeasuredHeight());
+                    AndroidUtilities.rectTmp2.set(0, getActionBarContentBottom() + dp(ADDITIONAL_LIST_HEIGHT_DP) - dp(2), child.getMeasuredWidth(), child.getMeasuredHeight());
                 } else if (commentView != null && commentView.isPopupView(child)) {
                     if (AndroidUtilities.isInMultiwindow) {
                         if (AndroidUtilities.isTablet()) {
@@ -1273,6 +1279,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
 
                 if (child == fragmentSearchField || child == searchTabsAndFiltersLayout || child == dialogStoriesCell) {
+                    // Keep the expanded layout origin; these overlays are positioned per frame from the active scroll/search offsets.
                     childTop = actionBar.getMeasuredHeight();
                     if (child != fragmentSearchField && child != dialogStoriesCell && child != searchTabsAndFiltersLayout) {
                         childTop += dp(SEARCH_FIELD_HEIGHT);
@@ -1295,10 +1302,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 } else if (child == searchViewPager) {
                     childTop = -dp(ADDITIONAL_LIST_HEIGHT_DP);
                 } else if (child instanceof DatabaseMigrationHint) {
-                    childTop = actionBar.getMeasuredHeight();
+                    childTop = getActionBarContentBottom();
                 } else if (child instanceof ViewPage) {
                     childTop = 0;
                 } else if (child == topPanelLayout || child == topBubblesFadeView || child == filterTabsView) {
+                    // updateContextViewPosition() positions these children from the active scroll/search offsets.
                     childTop += actionBar.getMeasuredHeight();
                     childTop += dp(SEARCH_FIELD_HEIGHT);
                 } else if (dialogStoriesCell != null && dialogStoriesCell.getPremiumHint() == child) {
@@ -1608,6 +1616,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return -lerp(dp(4), dp(SEARCH_FIELD_HEIGHT), animatorSearchVisible.getFloatValue());
     }
 
+    /** Pixels of the Chats large-title band that have collapsed into the navigation row. */
+    private int getLargeChatsTitleCollapseOffset() {
+        if (largeChatsTitleView == null) {
+            return 0;
+        }
+        return Math.round(dp(56) * Math.max(0f, Math.min(1f, largeChatsTitleCollapseProgress)));
+    }
+
+    /** Bottom of the visible action-bar header, excluding its scrolled-away large-title band. */
+    private int getActionBarContentBottom() {
+        return Math.max(0, (actionBar != null ? actionBar.getMeasuredHeight() : 0) - getLargeChatsTitleCollapseOffset());
+    }
+
     private void updateStoriesViewAlpha(float alpha) {
         final float factorSearch = Utilities.clamp(searchAnimationProgress * 2, 1f, 0f);
         dialogStoriesCell.setAlpha((1f - progressToActionMode) * alpha * progressToDialogStoriesCell * (1f - factorSearch));
@@ -1645,6 +1666,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             actionBar.setTranslationY(0);
         }
         containersAlpha *= (1f - factorSearch);
+        if (largeChatsTitleView != null) {
+            // The large label remains the page heading in selection mode; only its scroll progress hides it.
+            final float largeTitleAlpha = containersAlpha * (1f - largeChatsTitleCollapseProgress);
+            largeChatsTitleView.setAlpha(largeTitleAlpha);
+            largeChatsTitleView.setTranslationY(-getLargeChatsTitleCollapseOffset());
+            largeChatsTitleView.setVisibility(largeTitleAlpha > 0.001f ? View.VISIBLE : View.INVISIBLE);
+        }
         if (containersAlpha != 1f) {
             actionBar.getTitlesContainer().setPivotY(AndroidUtilities.statusBarHeight);
             actionBar.getTitlesContainer().setPivotX(dp(20));
@@ -1657,7 +1685,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             actionBar.getAdditionalSubTitleOverlayContainer().setScaleY(s);
             actionBar.getAdditionalSubTitleOverlayContainer().setScaleX(s);
 
-            final float titleAlpha = containersAlpha * (1f - progressToActionMode);
+            float titleAlpha = containersAlpha * (1f - progressToActionMode);
+            if (largeChatsTitleView != null) {
+                titleAlpha *= largeChatsTitleCollapseProgress;
+            }
             actionBar.getTitlesContainer().setAlpha(titleAlpha);
             actionBar.getTitlesContainer().setVisibility(titleAlpha > 0 ? View.VISIBLE : View.INVISIBLE);
             actionBar.getAdditionalSubTitleOverlayContainer().setAlpha(titleAlpha);
@@ -1670,7 +1701,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             actionBar.getAdditionalSubTitleOverlayContainer().setScaleY(1f);
             actionBar.getAdditionalSubTitleOverlayContainer().setScaleX(1f);
 
-            final float titleAlpha = 1f - progressToActionMode;
+            float titleAlpha = 1f - progressToActionMode;
+            if (largeChatsTitleView != null) {
+                titleAlpha *= largeChatsTitleCollapseProgress;
+            }
             actionBar.getTitlesContainer().setAlpha(titleAlpha);
             actionBar.getTitlesContainer().setVisibility(titleAlpha > 0 ? View.VISIBLE : View.INVISIBLE);
             actionBar.getAdditionalSubTitleOverlayContainer().setAlpha(titleAlpha);
@@ -1994,7 +2028,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (ev.getAction() == MotionEvent.ACTION_DOWN && ev.getY() < (getPaddingTop() + scrollYOffset)) {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN && ev.getY() < (getPaddingTop() + scrollYOffset - getLargeChatsTitleCollapseOffset())) {
                 return false;
             }
 
@@ -2050,7 +2084,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
             ignoreLayout = true;
-            t = ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
+            t = ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0) + actionBar.getExtraHeight();
             if (hasStories && !actionModeFullyShowed) {
                 t += dp(DialogStoriesCell.HEIGHT_IN_DP);
             }
@@ -2077,7 +2111,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             final int b = calculateListViewPaddingBottom();
             if (t != topPadding || b != getPaddingBottom()) {
-                setTopGlowOffset(t);
+                setTopGlowOffset(t - getLargeChatsTitleCollapseOffset());
                 setPadding(0, t, 0, b);
                 if (hasStories) {
                     parentPage.progressView.setPaddingTop(t - dp(DialogStoriesCell.HEIGHT_IN_DP));
@@ -3035,6 +3069,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && largeChatsTitleView != null
+                        && ev.getY() > getMeasuredHeight() - DialogsActivity.this.getLargeChatsTitleCollapseOffset()) {
+                    // Once the title band has scrolled away, let list rows beneath that transparent part receive touches.
+                    return false;
+                }
                 if (fragmentSearchField != null && fragmentSearchField.getAlpha() > 0 && animatorSearchVisible.getValue()) {
                     return false;
                 }
@@ -3123,6 +3162,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public View createView(final Context context) {
         searching = false;
         searchWas = false;
+        if (largeChatsTitleView != null) {
+            AndroidUtilities.removeFromParent(largeChatsTitleView);
+        }
+        if (actionBar != null) {
+            actionBar.setExtraHeight(0);
+        }
+        largeChatsTitleView = null;
+        largeChatsTitleCollapseProgress = 0f;
+        largeChatsTitleScrollDistance = 0f;
+        largeChatsTitleScrollInitialized = false;
         wasDrawn = false;
         pacmanAnimation = null;
         filterTabsView = null;
@@ -3244,6 +3293,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             public void onSearchExpand() {
                 searching = true;
+                if (largeChatsTitleView != null) {
+                    if (!largeChatsTitleScrollInitialized) {
+                        largeChatsTitleScrollDistance = viewPages[0] != null && viewPages[0].listView.canScrollVertically(-1) ? dp(56) : 0f;
+                        largeChatsTitleScrollInitialized = true;
+                    }
+                    largeChatsTitleCollapseProgress = 1f;
+                }
                 if (switchItem != null) {
                     switchItem.setVisibility(View.GONE);
                 }
@@ -3308,6 +3364,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 searching = false;
                 searchWas = false;
+                if (largeChatsTitleView != null && viewPages[0] != null) {
+                    if (!viewPages[0].listView.canScrollVertically(-1)) {
+                        largeChatsTitleScrollDistance = 0f;
+                    } else if (!largeChatsTitleScrollInitialized) {
+                        largeChatsTitleScrollDistance = dp(56);
+                    }
+                    largeChatsTitleScrollInitialized = true;
+                    largeChatsTitleCollapseProgress = largeChatsTitleScrollDistance / dp(56);
+                }
                 if (viewPages[0] != null) {
                     viewPages[0].listView.setEmptyView(folderId == 0 ? viewPages[0].progressView : null);
                     showSearch(false, false, true);
@@ -3438,14 +3503,31 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 statusDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(null, dp(26));
                 statusDrawable.center = true;
-                logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
-                logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
-                // a new drawable (also when the view is recreated after a theme switch made elsewhere): remember its tint, the
-                // theme hook only recolors when the color differs from the last one applied
-                logoDrawable.setColorFilter(lastLogoDrawableColor = getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
-                SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
-                ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                actionBar.setTitle(ssb, statusDrawable);
+                if (hasMainTabs && initialDialogsType == DIALOGS_TYPE_DEFAULT && folderId == 0 && communityId == 0) {
+                    actionBar.setExtraHeight(dp(56));
+                    actionBar.setTitle(getString(R.string.MainTabsChats), statusDrawable);
+
+                    largeChatsTitleView = new TextView(context);
+                    largeChatsTitleView.setText(getString(R.string.MainTabsChats));
+                    largeChatsTitleView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    largeChatsTitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
+                    largeChatsTitleView.setTypeface(AndroidUtilities.bold());
+                    largeChatsTitleView.setIncludeFontPadding(false);
+                    largeChatsTitleView.setSingleLine(true);
+                    largeChatsTitleView.setEllipsize(TextUtils.TruncateAt.END);
+                    largeChatsTitleView.setContentDescription(getString(R.string.MainTabsChats));
+                    ThemeBind.textColor(largeChatsTitleView, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+                    actionBar.addView(largeChatsTitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.LEFT, 16, 0, 16, 4));
+                } else {
+                    logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
+                    logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
+                    // a new drawable (also when the view is recreated after a theme switch made elsewhere): remember its tint, the
+                    // theme hook only recolors when the color differs from the last one applied
+                    logoDrawable.setColorFilter(lastLogoDrawableColor = getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
+                    SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
+                    ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    actionBar.setTitle(ssb, statusDrawable);
+                }
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
             }
             if (folderId == 0) {
@@ -4439,6 +4521,28 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 @Override
                 public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
                     viewPage.dialogsItemAnimator.onListScroll(-dy);
+                    if (largeChatsTitleView != null && recyclerView == viewPages[0].listView) {
+                        if (searching) {
+                            largeChatsTitleCollapseProgress = 1f;
+                        } else {
+                            if (!largeChatsTitleScrollInitialized) {
+                                largeChatsTitleScrollDistance = dy <= 0 && recyclerView.canScrollVertically(-1) ? dp(56) : 0f;
+                                largeChatsTitleScrollInitialized = true;
+                            }
+                            if (!recyclerView.canScrollVertically(-1)) {
+                                largeChatsTitleScrollDistance = 0f;
+                            } else {
+                                largeChatsTitleScrollDistance = Math.max(0f, Math.min(dp(56), largeChatsTitleScrollDistance + dy));
+                            }
+                            largeChatsTitleCollapseProgress = largeChatsTitleScrollDistance / dp(56);
+                        }
+                        final int largeTitleOffset = getLargeChatsTitleCollapseOffset();
+                        for (int i = 0; i < viewPages.length; i++) {
+                            if (viewPages[i] != null) {
+                                viewPages[i].listView.setTopGlowOffset(viewPages[i].listView.getPaddingTop() + (int) scrollYOffset - largeTitleOffset);
+                            }
+                        }
+                    }
                     int firstVisiblePosition = -1;
                     int lastVisiblePosition = -1;
                     for (int i = 0; i < recyclerView.getChildCount(); i++) {
@@ -4533,7 +4637,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     final int topIndex = hasHiddenArchive() ? 1 : 0;
                     final View topChild = viewPage.listView.getChildAt(topIndex);
                     final int firstViewTop = topChild != null ? topChild.getTop() : 0;
-                    final boolean shadowVisible = !(firstVisiblePosition <= topIndex && (firstViewTop - scrollYOffset + dp(5)) >= viewPage.listView.getPaddingTop());
+                    final int visibleListTop = viewPage.listView.getPaddingTop() - getLargeChatsTitleCollapseOffset();
+                    final boolean shadowVisible = !(firstVisiblePosition <= topIndex && (firstViewTop - scrollYOffset + dp(5)) >= visibleListTop);
                     animatorShadowVisible.setValue(shadowVisible, true);
                     if (dy != 0) {
                         if (scrollableViewNoiseSuppressor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -5286,8 +5391,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         undoView[1] = null;
 
         if (hasMainTabs) {
-            actionBar.getTitlesContainer().setTranslationX(dp(4));
-            ThemeBind.actionBarTitleColor(actionBar, Theme.key_telegram_color_dialogsLogo, getResourceProvider());
+            if (largeChatsTitleView != null) {
+                ThemeBind.actionBarTitleColor(actionBar, Theme.key_actionBarDefaultTitle, getResourceProvider());
+            } else {
+                actionBar.getTitlesContainer().setTranslationX(dp(4));
+                ThemeBind.actionBarTitleColor(actionBar, Theme.key_telegram_color_dialogsLogo, getResourceProvider());
+            }
         }
 
         if (folderId != 0 || communityId != 0) {
@@ -5818,7 +5927,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             hasEmoji = statusDrawable.getDrawable() instanceof AnimatedEmojiDrawable;
             AndroidUtilities.rectTmp2.set(actionBarTitle.getRightDrawable().getBounds());
             AndroidUtilities.rectTmp2.offset((int) actionBarTitle.getX(), (int) actionBarTitle.getY());
-            yoff = -(actionBar.getHeight() - AndroidUtilities.rectTmp2.centerY()) - dp(16);
+            yoff = -(getActionBarContentBottom() - AndroidUtilities.rectTmp2.centerY()) - dp(16);
             xoff = AndroidUtilities.rectTmp2.centerX() - dp(16);
             xoff += dp(4);
             if (animatedStatusView != null) {
@@ -7183,7 +7292,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             public int getTopOffset(int tag) {
                 return (
-                    (actionBar != null ? actionBar.getMeasuredHeight() : 0) +
+                    getActionBarContentBottom() +
                     (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE ? filterTabsView.getMeasuredHeight() : 0) +
                     (topPanelLayout != null ? topPanelLayout.getHeight() : 0) +
                     (dialogStoriesCell != null && dialogStoriesCellVisible ? (int) ((1f - dialogStoriesCell.getCollapsedProgress()) * dp(DialogStoriesCell.HEIGHT_IN_DP)) : 0) +
@@ -8935,7 +9044,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void setScrollY(float value) {
         if (viewPages != null) {
-            int glowOffset = viewPages[0].listView.getPaddingTop() + (int) value;
+            int glowOffset = viewPages[0].listView.getPaddingTop() + (int) value - getLargeChatsTitleCollapseOffset();
             for (int a = 0; a < viewPages.length; a++) {
                 viewPages[a].listView.setTopGlowOffset(glowOffset);
             }
@@ -12229,7 +12338,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (searchViewPager != null) {
                 arrayList.add(new ThemeDescription(searchViewPager.searchListView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_windowBackgroundWhite));
             }
-            arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, new Drawable[]{Theme.dialogs_holidayDrawable}, null, !hasMainTabs ? Theme.key_actionBarDefaultTitle : Theme.key_telegram_color_dialogsLogo));
+            arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, new Drawable[]{Theme.dialogs_holidayDrawable}, null, largeChatsTitleView != null || !hasMainTabs ? Theme.key_actionBarDefaultTitle : Theme.key_telegram_color_dialogsLogo));
             arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCH, null, null, null, null, Theme.key_actionBarDefaultSearch));
             arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCHPLACEHOLDER, null, null, null, null, Theme.key_actionBarDefaultSearchPlaceholder));
         } else {
@@ -12890,7 +12999,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             public void setTranslationY(float translationY) {
                 super.setTranslationY(translationY);
                 if (searchTabsAndFiltersLayout != null) {
-                    searchTabsAndFiltersLayout.setTranslationY(translationY);
+                    searchTabsAndFiltersLayout.setTranslationY(translationY - getLargeChatsTitleCollapseOffset());
                 }
             }
 
@@ -12908,7 +13017,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 super.dispatchDraw(canvas);
                 if (searchTabsView != null || communityId != 0) {
                     final int h = dp(36 + 7 + 7 + 4);
-                    final int t = actionBar.getMeasuredHeight()
+                    final int t = getActionBarContentBottom()
                         + dp(ADDITIONAL_LIST_HEIGHT_DP)
                         - dp(2)
                         - (communityId != 0 ? h : 0)
@@ -13526,7 +13635,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return false;
         }
 
-        final boolean isActionBarTouch = ev.getY() < actionBar.getMeasuredHeight();
+        final boolean isActionBarTouch = ev.getY() < getActionBarContentBottom();
         if (isActionBarTouch) {
             return true;
         }
@@ -13924,7 +14033,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (searchViewPager != null && actionBar != null) {
             final int bottom = AndroidUtilities.navigationBarHeight;
             final int top = dp(ADDITIONAL_LIST_HEIGHT_DP)
-                + (searchPagesHeaderHeight >= 0 ? searchPagesHeaderHeight : actionBar.getMeasuredHeight())
+                + (searchPagesHeaderHeight >= 0 ? searchPagesHeaderHeight : getActionBarContentBottom())
                 + (searchTabsView != null ? dp(50) : 0)
                 + (topPanelLayout != null ? (int) topPanelLayout.getAnimatedHeightWithPadding(dp(7)) : 0);
 
@@ -14106,14 +14215,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             final int mainTabBottom = fragmentView.getMeasuredHeight() - navigationBarHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
             final int mainTabTop = mainTabBottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
 
-            final int actionBarHeight = actionBar.getMeasuredHeight()
+            final int actionBarHeight = getActionBarContentBottom()
                 + dp(DialogsActivity.SEARCH_FIELD_HEIGHT)
                 + dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0)
                 + (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE ? filterTabsView.getMeasuredHeight() : 0)
                 + (topPanelLayout != null && topPanelLayout.getVisibility() == View.VISIBLE ? topPanelLayout.getSumHeightOfAllVisibleChild() : 0)
                 + ((int) scrollYOffset);
 
-            final int actionBarHeightSearch = actionBar.getMeasuredHeight()
+            final int actionBarHeightSearch = getActionBarContentBottom()
                 + (searchTabsAndFiltersLayout != null ? searchTabsAndFiltersLayout.getMeasuredHeight() : 0)
                 + dp(30);
 

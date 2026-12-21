@@ -271,7 +271,7 @@ public class BaseFragmentSimpleGlass {
         contentView.addView(header, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         if (header instanceof SimpleActionBar) {
             final SimpleActionBar simpleActionBar = (SimpleActionBar) header;
-            simpleActionBar.setExtraHeight(dp(6));
+            simpleActionBar.setExtraHeight(dp(6) + simpleActionBar.getExtraContentTopHeight());
             simpleActionBar.setupGlass(factory, BlurredBackgroundProviderImpl.simpleActionBar(resourceProvider));
             simpleActionBar.setMenuGlass(menuFactory, menuGlassSource);
         } else if (header instanceof ActionBar) {
