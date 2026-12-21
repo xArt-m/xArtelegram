@@ -22,8 +22,9 @@ jobs:
           df -h /
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo rm -rf /usr/local/share/powershell /usr/local/share/chromium /usr/local/share/chromedriver /usr/local/share/boost /usr/share/swift
-          case "${JAVA_HOME:-}/" in
-            /usr/lib/jvm/*) echo "Preserving active system JDK: $JAVA_HOME" ;;
+          active_java="$(readlink -f "$(command -v java)")"
+          case "$active_java" in
+            /usr/lib/jvm/*) echo "Preserving active system JDK: $active_java" ;;
             *) sudo rm -rf /usr/lib/jvm ;;
           esac
           if [ -n "${RUNNER_TOOL_CACHE:-}" ] && [ -d "$RUNNER_TOOL_CACHE" ]; then
@@ -31,10 +32,16 @@ jobs:
               [ -d "$tool_dir" ] || continue
               case "${JAVA_HOME:-}/" in
                 "$tool_dir/"*) echo "Preserving active Java tool cache: $tool_dir" ;;
-                *) sudo rm -rf "$tool_dir" ;;
+                *)
+                  case "$active_java" in
+                    "$tool_dir/"*) echo "Preserving resolved Java tool cache: $tool_dir" ;;
+                    *) sudo rm -rf "$tool_dir" ;;
+                  esac
+                  ;;
               esac
             done
           fi
+          java -version
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
           if command -v docker >/dev/null 2>&1; then
@@ -57,8 +64,34 @@ jobs:
       - name: Android SDK parts
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdk" --licenses >/dev/null
-          "$sdk" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          log_file="$RUNNER_TEMP/android-sdk-setup.log"
+          set +e
+          {
+            yes | "$sdk" --licenses >/dev/null
+            sdk_result=$?
+            if [ "$sdk_result" -eq 0 ]; then
+              "$sdk" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+            else
+              exit "$sdk_result"
+            fi
+          } 2>&1 | tee "$log_file"
+          statuses=("${PIPESTATUS[@]}")
+          result="${statuses[0]:-1}"
+          tee_result="${statuses[1]:-0}"
+          if [ "$result" -eq 0 ] && [ "$tee_result" -ne 0 ]; then
+            result="$tee_result"
+          fi
+          if [ "$result" -ne 0 ]; then
+            summary="$(tail -n 80 "$log_file" 2>/dev/null | tr '\r\n' ' ' | cut -c 1-6000)"
+            if [ -z "$summary" ]; then
+              summary="sdkmanager exited with code $result; no log tail captured."
+            fi
+            disk_state="$(df -h / | tail -n 1 | tr -s ' ')"
+            summary="Disk: ${disk_state}; ${summary}"
+            summary="${summary//%/%25}"
+            echo "::error title=Android SDK setup failed::$summary"
+          fi
+          exit "$result"
       - name: Fetch native dependencies
         run: bash ./fetch_deps.sh
       - name: Check native build disk headroom
