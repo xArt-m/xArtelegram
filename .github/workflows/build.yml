@@ -22,6 +22,9 @@ jobs:
           df -h /
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo rm -rf /usr/local/share/powershell /usr/local/share/chromium /usr/local/share/chromedriver /usr/local/share/boost /usr/share/swift
+          # Android CMake uses the pinned NDK toolchain, not the host LLVM installation.
+          sudo rm -rf /usr/lib/llvm-* /usr/share/clang /usr/share/clang-*
+          sudo rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/*
           active_java="$(readlink -f "$(command -v java)")"
           case "$active_java" in
             /usr/lib/jvm/*) echo "Preserving active system JDK: $active_java" ;;
