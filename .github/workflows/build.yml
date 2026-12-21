@@ -17,7 +17,30 @@ jobs:
         run: |
           test -n "$TELEGRAM_API_ID" && test -n "$TELEGRAM_API_HASH" || { echo "::error::Add the TELEGRAM_API_ID and TELEGRAM_API_HASH secrets"; exit 1; }
       - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+        run: |
+          echo "Disk usage before cleanup:"
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/powershell /usr/local/share/chromium /usr/local/share/chromedriver /usr/local/share/boost /usr/share/swift
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          if command -v docker >/dev/null 2>&1; then
+            sudo docker system prune --all --force --volumes || true
+          fi
+          # Keep sdkmanager, but remove preinstalled SDK payloads; the next step installs only the pinned packages.
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then
+            sudo rm -rf \
+              "$ANDROID_HOME/emulator" \
+              "$ANDROID_HOME/system-images" \
+              "$ANDROID_HOME/sources" \
+              "$ANDROID_HOME/extras" \
+              "$ANDROID_HOME/platforms" \
+              "$ANDROID_HOME/build-tools" \
+              "$ANDROID_HOME/ndk" \
+              "$ANDROID_HOME/cmake"
+          fi
+          echo "Disk usage after cleanup:"
+          df -h /
       - name: Android SDK parts
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -25,13 +48,29 @@ jobs:
           "$sdk" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Fetch native dependencies
         run: bash ./fetch_deps.sh
+      - name: Check native build disk headroom
+        run: |
+          df -h /
+          available_kb=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')
+          available_gib=$((available_kb / 1024 / 1024))
+          echo "Available before Gradle: ${available_gib} GiB"
+          if [ "$available_gib" -lt 30 ]; then
+            echo "::error::Less than 30 GiB remain before the native build; free disk space before compiling the four-ABI APK."
+            exit 1
+          fi
       - name: Add Firebase config (only with a secret)
         env:
           GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_B64 }}
         run: |
           [ -z "$GOOGLE_SERVICES_B64" ] || echo "$GOOGLE_SERVICES_B64" | base64 -d > TMessagesProj_App/google-services.json
       - name: Build debug APK
-        run: bash ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+        run: |
+          set +e
+          bash ./gradlew --no-daemon --max-workers=2 :TMessagesProj_App:assembleAfatDebug --stacktrace
+          result=$?
+          echo "Disk usage after debug build:"
+          df -h /
+          exit "$result"
       - name: Build signed release APK (only with a keystore secret)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -41,7 +80,7 @@ jobs:
         run: |
           [ -n "$KEYSTORE_B64" ] || { echo "No keystore secret, skipping release"; exit 0; }
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          XARTELEGRAM_KEYSTORE="$RUNNER_TEMP/release.keystore" bash ./gradlew :TMessagesProj_App:assembleAfatRelease --stacktrace
+          XARTELEGRAM_KEYSTORE="$RUNNER_TEMP/release.keystore" bash ./gradlew --no-daemon --max-workers=2 :TMessagesProj_App:assembleAfatRelease --stacktrace
       - name: Verify APK identity
         run: |
           apks=$(find TMessagesProj_App/build/outputs/apk -name '*.apk')
