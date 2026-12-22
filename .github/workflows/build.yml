@@ -127,12 +127,13 @@ jobs:
           echo "Disk usage after debug build:"
           df -h /
           if [ "$result" -ne 0 ]; then
-            summary="$(tail -n 100 "$log_file" 2>/dev/null | tr '\r\n' ' ' | cut -c 1-6000)"
-            if [ -z "$summary" ]; then
-              summary="Gradle exited with code $result; no log tail captured."
+            error_lines="$(grep -E -i 'FAILURE:|What went wrong:|Execution failed for task|error:|Caused by:|No space left|disk quota|OutOfMemoryError|ninja: build stopped|FAILED|Could not|cannot find symbol' "$log_file" 2>/dev/null | tail -n 25 | tr '\r\n' ' ' | tail -c 3500 || true)"
+            tail_summary="$(tail -n 160 "$log_file" 2>/dev/null | tr '\r\n' ' ' | tail -c 2500 || true)"
+            if [ -z "$error_lines$tail_summary" ]; then
+              tail_summary="Gradle exited with code $result; no log tail captured."
             fi
             disk_state="$(df -h / | tail -n 1 | tr -s ' ')"
-            summary="Disk after Gradle: ${disk_state}; ${summary}"
+            summary="Disk after Gradle: ${disk_state}; Key diagnostics: ${error_lines}; Final log tail: ${tail_summary}"
             summary="${summary//${TELEGRAM_API_ID}/[REDACTED]}"
             summary="${summary//${TELEGRAM_API_HASH}/[REDACTED]}"
             summary="${summary//%/%25}"
