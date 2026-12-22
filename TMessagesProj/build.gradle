@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 
 apply plugin: 'com.android.library'
@@ -181,8 +182,8 @@ android {
             shrinkResources false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PRIVATE_URL") + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral(getProps("BETA_PRIVATE_URL"))
             buildConfigField "boolean", "DEBUG_VERSION", "true"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -194,8 +195,8 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PRIVATE_URL") + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral(getProps("BETA_PRIVATE_URL"))
             buildConfigField "boolean", "DEBUG_VERSION", "true"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -207,8 +208,8 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PUBLIC_URL") + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral(getProps("BETA_PUBLIC_URL"))
             buildConfigField "boolean", "DEBUG_VERSION", "true"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -220,8 +221,8 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_HARDCORE_URL") + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral(getProps("BETA_HARDCORE_URL"))
             buildConfigField "boolean", "DEBUG_VERSION", "true"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -233,8 +234,8 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral("")
             buildConfigField "boolean", "DEBUG_VERSION", "false"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -246,8 +247,8 @@ android {
             shrinkResources false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"\""
+            buildConfigField "String", "BUILD_VERSION_STRING", javaStringLiteral(APP_VERSION_NAME)
+            buildConfigField "String", "BETA_URL", javaStringLiteral("")
             buildConfigField "boolean", "DEBUG_VERSION", "false"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
             buildConfigField "boolean", "BUNDLE", "false"
@@ -258,10 +259,14 @@ android {
     // Owner-supplied API credentials from https://my.telegram.org, never committed.
     defaultConfig {
         buildConfigField "int", "TG_API_ID", telegramSecret("TELEGRAM_API_ID", "0")
-        buildConfigField "String", "TG_API_HASH", "\"" + telegramSecret("TELEGRAM_API_HASH", "") + "\""
+        buildConfigField "String", "TG_API_HASH", javaStringLiteral(telegramSecret("TELEGRAM_API_HASH", ""))
     }
 
     namespace 'org.telegram.messenger'
+}
+
+def javaStringLiteral(Object value) {
+    return JsonOutput.toJson(value == null ? "" : value.toString())
 }
 
 def telegramSecret(String name, String fallback) {
@@ -270,9 +275,21 @@ def telegramSecret(String name, String fallback) {
 }
 
 gradle.taskGraph.whenReady { graph ->
-    def buildsApk = graph.allTasks.any { it.path.startsWith(":TMessagesProj_App:assemble") || it.path.startsWith(":TMessagesProj_App:bundle") }
-    if (buildsApk && (telegramSecret("TELEGRAM_API_ID", "0") == "0" || !telegramSecret("TELEGRAM_API_HASH", ""))) {
-        throw new GradleException("Set TELEGRAM_API_ID and TELEGRAM_API_HASH (environment or local.properties). Get them at https://my.telegram.org")
+    def buildsApk = graph.allTasks.any { task ->
+        task.path.startsWith(":TMessagesProj_App:assemble") ||
+        task.path.startsWith(":TMessagesProj_App:bundle") ||
+        task.path.startsWith(":TMessagesProj_App:compile") ||
+        task.path.startsWith(":TMessagesProj:compile")
+    }
+    if (buildsApk) {
+        def apiId = telegramSecret("TELEGRAM_API_ID", "0")
+        def apiHash = telegramSecret("TELEGRAM_API_HASH", "")
+        if (!(apiId ==~ /[1-9][0-9]*/)) {
+            throw new GradleException("TELEGRAM_API_ID must be the positive numeric ID from my.telegram.org (without quotes).")
+        }
+        if (!(apiHash ==~ /(?i)[0-9a-f]{32}/)) {
+            throw new GradleException("TELEGRAM_API_HASH must be the 32-character hexadecimal value from my.telegram.org (without quotes).")
+        }
     }
 }
 

@@ -26,8 +26,8 @@ if [ -z "$TELEGRAM_API_HASH" ]; then
   printf '\n'
 fi
 
-[[ "$TELEGRAM_API_ID" =~ ^[0-9]+$ ]] || { echo "TELEGRAM_API_ID must be numeric." >&2; exit 1; }
-[ -n "$TELEGRAM_API_HASH" ] || { echo "TELEGRAM_API_HASH is required." >&2; exit 1; }
+[[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]] || { echo "TELEGRAM_API_ID must be a positive numeric ID." >&2; exit 1; }
+[[ "$TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]] || { echo "TELEGRAM_API_HASH must be a 32-character hexadecimal value (without quotes)." >&2; exit 1; }
 export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"

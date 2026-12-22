@@ -15,7 +15,8 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - name: Check credentials
         run: |
-          test -n "$TELEGRAM_API_ID" && test -n "$TELEGRAM_API_HASH" || { echo "::error::Add the TELEGRAM_API_ID and TELEGRAM_API_HASH secrets"; exit 1; }
+          [[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::TELEGRAM_API_ID must be the positive numeric ID from my.telegram.org (without quotes)"; exit 1; }
+          [[ "$TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]] || { echo "::error::TELEGRAM_API_HASH must be the 32-character hexadecimal value from my.telegram.org (without quotes)"; exit 1; }
       - name: Free disk space
         run: |
           echo "Disk usage before cleanup:"
@@ -113,6 +114,42 @@ jobs:
           GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_B64 }}
         run: |
           [ -z "$GOOGLE_SERVICES_B64" ] || echo "$GOOGLE_SERVICES_B64" | base64 -d > TMessagesProj_App/google-services.json
+      - name: Preflight Java compile before native build
+        run: |
+          log_file="$RUNNER_TEMP/java-preflight.log"
+          set +e
+          bash ./gradlew --no-daemon --max-workers=2 --console=plain :TMessagesProj_App:compileAfatDebugJavaWithJavac --stacktrace 2>&1 | tee "$log_file"
+          statuses=("${PIPESTATUS[@]}")
+          result="${statuses[0]:-1}"
+          tee_result="${statuses[1]:-0}"
+          if [ "$result" -eq 0 ] && [ "$tee_result" -ne 0 ]; then
+            result="$tee_result"
+          fi
+          if [ "$result" -ne 0 ]; then
+            error_lines="$(grep -E -i 'FAILURE:|What went wrong:|Execution failed for task|error:|Caused by:|No space left|OutOfMemoryError|Could not|cannot find symbol' "$log_file" 2>/dev/null | tail -n 25 | tr '\r\n' ' ' | tail -c 3000 || true)"
+            tail_summary="$(tail -n 120 "$log_file" 2>/dev/null | tr '\r\n' ' ' | tail -c 2500 || true)"
+            if [ -z "$error_lines$tail_summary" ]; then
+              tail_summary="Java preflight exited with code $result; no log tail captured."
+            fi
+            disk_state="$(df -h / | tail -n 1 | tr -s ' ')"
+            summary="Disk: ${disk_state}; Key diagnostics: ${error_lines}; Final log tail: ${tail_summary}"
+            summary="${summary//${TELEGRAM_API_ID}/[REDACTED]}"
+            summary="${summary//${TELEGRAM_API_HASH}/[REDACTED]}"
+            summary="${summary//%/%25}"
+            echo "::error title=Java preflight failed::$summary"
+          fi
+          exit "$result"
+      - name: Recheck disk headroom before native build
+        run: |
+          df -h /
+          available_kb=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')
+          available_gib=$((available_kb / 1024 / 1024))
+          echo "Available after Java preflight: ${available_gib} GiB"
+          if [ "$available_gib" -lt 40 ]; then
+            disk_state=$(df -h / | tail -n 1 | tr -s ' ')
+            echo "::error::Only ${available_gib} GiB remain after Java preflight (40 GiB required); disk: ${disk_state}"
+            exit 1
+          fi
       - name: Build debug APK
         run: |
           log_file="$RUNNER_TEMP/gradle-debug-build.log"
