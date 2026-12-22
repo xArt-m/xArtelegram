@@ -145,9 +145,9 @@ jobs:
           available_kb=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')
           available_gib=$((available_kb / 1024 / 1024))
           echo "Available after Java preflight: ${available_gib} GiB"
-          if [ "$available_gib" -lt 40 ]; then
+          if [ "$available_gib" -lt 30 ]; then
             disk_state=$(df -h / | tail -n 1 | tr -s ' ')
-            echo "::error::Only ${available_gib} GiB remain after Java preflight (40 GiB required); disk: ${disk_state}"
+            echo "::error::Only ${available_gib} GiB remain after Java preflight (30 GiB required); disk: ${disk_state}"
             exit 1
           fi
       - name: Build debug APK
