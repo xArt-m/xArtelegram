@@ -17,6 +17,7 @@ import android.widget.FrameLayout;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.XArtFeatures;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
@@ -86,7 +87,7 @@ public class CheckBoxUserCell extends FrameLayout {
         } else {
             textView.setText("");
         }
-        textView.setRightDrawable(user != null && user.verified ? getVerifiedDrawable() : null);
+        textView.setRightDrawable(user != null && user.verified ? (XArtFeatures.isTeamUser(user) ? XArtFeatures.getTeamVerifiedDrawable(getContext()) : getVerifiedDrawable()) : null);
         checkBox.setChecked(checked, false);
         avatarDrawable.setInfo(user);
         imageView.setForUserOrChat(user, avatarDrawable);

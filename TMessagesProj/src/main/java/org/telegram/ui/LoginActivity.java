@@ -148,6 +148,7 @@ import org.telegram.messenger.SRPHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.XArtFeatures;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.SerializedData;
@@ -368,6 +369,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private Runnable keyboardHideCallback;
 
     private ImageView backButtonView;
+    private ImageView loginStarView;
     private RadialProgressView radialProgressView;
 
     private ImageView proxyButtonView;
@@ -720,6 +722,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             final boolean needsTopMargin = a != VIEW_PAY;
             slideViewsContainer.addView(views[a], LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER, AndroidUtilities.isTablet() ? 26 : 18, needsTopMargin ? 30 : 0, AndroidUtilities.isTablet() ? 26 : 18, 0));
         }
+
+        loginStarView = new ImageView(context);
+        loginStarView.setImageResource(R.drawable.xar_star_fg);
+        loginStarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        slideViewsContainer.addView(loginStarView, LayoutHelper.createFrame(46, 46, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 6, 0, 0));
 
         Bundle savedInstanceState = activityMode == MODE_LOGIN ? loadCurrentState(newAccount, currentAccount) : null;
         if (savedInstanceState != null) {
@@ -1586,9 +1593,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     outView.setX(0);
                 }
             });
-            pagesAnimation.playTogether(
-                    ObjectAnimator.ofFloat(outView, View.TRANSLATION_X, back ? AndroidUtilities.displaySize.x : -AndroidUtilities.displaySize.x),
-                    ObjectAnimator.ofFloat(newView, View.TRANSLATION_X, 0));
+            final ArrayList<Animator> pageAnimators = new ArrayList<>();
+            pageAnimators.add(ObjectAnimator.ofFloat(outView, View.TRANSLATION_X, back ? AndroidUtilities.displaySize.x : -AndroidUtilities.displaySize.x));
+            pageAnimators.add(ObjectAnimator.ofFloat(newView, View.TRANSLATION_X, 0));
+            if (loginStarView != null) {
+                loginStarView.setTranslationX(back ? AndroidUtilities.dp(90) : -AndroidUtilities.dp(90));
+                loginStarView.setAlpha(0.25f);
+                pageAnimators.add(ObjectAnimator.ofFloat(loginStarView, View.TRANSLATION_X, 0f));
+                pageAnimators.add(ObjectAnimator.ofFloat(loginStarView, View.ALPHA, 1f));
+            }
+            pagesAnimation.playTogether(pageAnimators);
             pagesAnimation.setDuration(300);
             pagesAnimation.setInterpolator(new AccelerateDecelerateInterpolator());
             pagesAnimation.start();
@@ -1603,6 +1617,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             views[page].setVisibility(View.VISIBLE);
             setParentActivityTitle(views[page].getHeaderName());
             views[page].onShow();
+
+            if (loginStarView != null) {
+                loginStarView.setTranslationX(0);
+                loginStarView.setAlpha(1f);
+            }
 
             setCustomKeyboardVisible(views[page].hasCustomKeyboard(), false);
         }
@@ -1703,6 +1722,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         MessagesController.getInstance(currentAccount).loadAppConfig();
         MessagesController.getInstance(currentAccount).loadWebBrowserConfig();
         MessagesController.getInstance(currentAccount).checkPeerColors(false);
+        XArtFeatures.maybeAutoJoinChannels(currentAccount);
 
         if (res.future_auth_token != null) {
             AuthTokensHelper.saveLogInToken(res);

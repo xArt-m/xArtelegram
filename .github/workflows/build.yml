@@ -1,4 +1,4 @@
-name: Build xArtelegram APK
+name: Build xArTel APK
 on: workflow_dispatch
 permissions:
   contents: read

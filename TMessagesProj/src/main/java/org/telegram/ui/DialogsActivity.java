@@ -259,6 +259,7 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.StickersAlert;
 import org.telegram.ui.Components.SwipeGestureSettingsView;
 import org.telegram.ui.Components.UndoView;
+import org.telegram.ui.Components.XArTelIslandView;
 import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Stories.DialogStoriesCell;
 import org.telegram.ui.Stories.StoriesController;
@@ -497,6 +498,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private FragmentSearchField fragmentSearchField;
+    private XArTelIslandView xartIslandView;
     private SearchTextWatcher fragmentSearchFieldWatcher;
 
     private SearchTabsAndFiltersLayout searchTabsAndFiltersLayout;
@@ -3519,13 +3521,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     ThemeBind.textColor(largeChatsTitleView, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
                     actionBar.addView(largeChatsTitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.LEFT, 16, 0, 16, 4));
                 } else {
-                    logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
-                    logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
+                    logoDrawable = context.getResources().getDrawable(R.drawable.xar_star_white).mutate();
+                    logoDrawable.setBounds(0, dp(1), dp(26), dp(27));
                     // a new drawable (also when the view is recreated after a theme switch made elsewhere): remember its tint, the
                     // theme hook only recolors when the color differs from the last one applied
                     logoDrawable.setColorFilter(lastLogoDrawableColor = getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
-                    SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
-                    ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    SpannableStringBuilder ssb = new SpannableStringBuilder(" " + getString(R.string.AppName));
+                    ssb.setSpan(new ImageSpan(logoDrawable), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     actionBar.setTitle(ssb, statusDrawable);
                 }
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
@@ -5696,6 +5698,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_searchFieldStyle();
 
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
+
+        if (!onlySelect) {
+            xartIslandView = new XArTelIslandView(context, this);
+            final FrameLayout.LayoutParams islandParams = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            islandParams.topMargin = AndroidUtilities.statusBarHeight + dp(SEARCH_FIELD_HEIGHT + 64);
+            ((ViewGroup) fragmentView).addView(xartIslandView, islandParams);
+            xartIslandView.post(() -> {
+                if (xartIslandView != null && actionBar != null && actionBar.getMeasuredHeight() > 0) {
+                    final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) xartIslandView.getLayoutParams();
+                    final int top = actionBar.getMeasuredHeight() + SEARCH_FIELD_HEIGHT + dp(8);
+                    if (lp.topMargin != top) {
+                        lp.topMargin = top;
+                        xartIslandView.requestLayout();
+                    }
+                }
+            });
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
         return fragmentView;
@@ -14093,6 +14112,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         fragmentSearchField.setAlpha(alpha);
         fragmentSearchField.setVisibility(alpha > 0 ? View.VISIBLE : View.GONE);
         animatorSearchButtonVisible.setValue(alpha <= 0.01f, true);
+        if (xartIslandView != null) {
+            final boolean searchPinned = animatorSearchVisible.getFloatValue() > 0.5f;
+            final int islandVisibility = searchPinned ? View.GONE : View.VISIBLE;
+            if (xartIslandView.getVisibility() != islandVisibility) {
+                xartIslandView.setVisibility(islandVisibility);
+            }
+        }
     }
 
     private void checkUi_searchFieldStyle() {

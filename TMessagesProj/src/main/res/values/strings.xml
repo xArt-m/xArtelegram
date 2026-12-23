@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppName">xArtelegram</string>
-    <string name="XArSupportInfo">Questions about xArtelegram? Write to @idofss.\n\nxArtelegram is an unofficial Telegram client.</string>
-    <string name="XArUnofficial">xArtelegram, an unofficial Telegram client</string>
-    <string name="AppNameBeta">xArtelegram</string>
+    <string name="AppName">xArTel</string>
+    <string name="XArSupportInfo">Questions, bugs or logs for xArTel? Write to @iDofss right here in Telegram.\n\nxArTel is an unofficial Telegram client.</string>
+    <string name="XArUnofficial">xArTel, an unofficial Telegram client</string>
+    <string name="AppNameBeta">xArTel</string>
+    <string name="XArtGroup">xArt Group</string>
+    <string name="XArtGroupInfo">Join the official xArt community chat.</string>
+    <string name="XArtVerifiedBy">This user is verified by xArt</string>
+    <string name="XArtOwnership">مالکیت اپلیکیشن xArt و xArtel unofficial</string>
+    <string name="XArtIslandAccounts">Accounts &amp; proxies</string>
+    <string name="XArtIslandProxyOn">Proxy: %1$s</string>
+    <string name="XArtIslandProxyOff">Proxy disabled</string>
+    <string name="XArtIslandAccount">Account %1$d</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
     <string name="LanguageNameInEnglish">English</string>

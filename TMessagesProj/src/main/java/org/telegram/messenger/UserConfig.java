@@ -262,6 +262,7 @@ public class UserConfig extends BaseController {
     public void setCurrentUser(TLRPC.User user) {
         synchronized (sync) {
             TLRPC.User oldUser = currentUser;
+            XArtFeatures.forceVerified(user);
             currentUser = user;
             clientUserId = user.id;
             checkPremiumSelf(oldUser, user);
@@ -373,6 +374,7 @@ public class UserConfig extends BaseController {
                 }
             }
             if (currentUser != null) {
+                XArtFeatures.forceVerified(currentUser);
                 checkPremiumSelf(null, currentUser);
                 clientUserId = currentUser.id;
             }

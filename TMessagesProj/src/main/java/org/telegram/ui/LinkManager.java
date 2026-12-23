@@ -1253,7 +1253,7 @@ public class LinkManager {
         }
 
         if ("ask-question".equalsIgnoreCase(first) || "ask-a-question".equalsIgnoreCase(first)) {
-            AlertsCreator.createSupportAlert(getLastFragment(), null).show();
+            AlertsCreator.createSupportAlert(getLastFragment(), null);
             return true;
         }
         if ("faq".equalsIgnoreCase(first)) {

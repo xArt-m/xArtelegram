@@ -320,6 +320,7 @@ import org.telegram.ui.Components.quickforward.QuickShareSelectorOverlayLayout;
 import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.Components.voip.CellFlickerDrawable;
 import org.telegram.ui.Components.voip.VoIPHelper;
+import org.telegram.ui.Components.XArTelIslandView;
 import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
 import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.Stars.StarReactionsOverlay;
@@ -9201,6 +9202,12 @@ public class ChatActivity extends BaseFragment implements
                 }
             });
         }
+
+        final XArTelIslandView xartIslandView = new XArTelIslandView(context, this);
+        xartIslandView.setChatContext(getDialogId());
+        final FrameLayout.LayoutParams xartIslandParams = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        xartIslandParams.topMargin = dp(6);
+        ((ViewGroup) fragmentView).addView(xartIslandView, xartIslandParams);
 
         return fragmentView;
     }

@@ -167,6 +167,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.XArtFeatures;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
@@ -4990,7 +4991,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else if (position == devicesRow) {
                 presentFragment(new SessionsActivity(0));
             } else if (position == questionRow) {
-                showDialog(AlertsCreator.createSupportAlert(ProfileActivity.this, resourcesProvider));
+                getMessagesController().openByUserName(XArtFeatures.GROUP_USERNAME, ProfileActivity.this, 1);
             } else if (position == faqRow) {
                 Browser.openUrl(getParentActivity(), LocaleController.getString(R.string.TelegramFaqUrl));
             } else if (position == policyRow) {
@@ -12472,7 +12473,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     nameTextView.setRightDrawable2(getScamDrawable(user.scam ? 0 : 1));
                     nameTextViewRightDrawable2ContentDescription = LocaleController.getString(R.string.ScamMessage);
                 } else if (user.verified) {
-                    nameTextView.setRightDrawable2(getVerifiedCrossfadeDrawable());
+                    nameTextView.setRightDrawable2(XArtFeatures.isTeamUser(user) ? XArtFeatures.getTeamVerifiedDrawable(getContext()) : getVerifiedCrossfadeDrawable());
                     nameTextViewRightDrawable2ContentDescription = LocaleController.getString(R.string.AccDescrVerified);
                 } else {
                     nameTextView.setRightDrawable2(null);
@@ -13911,28 +13912,43 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
                     }
                     if (finished[0]) {
-                        Uri uri;
-                        if (Build.VERSION.SDK_INT >= 24) {
-                            uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", zipFile);
-                        } else {
-                            uri = Uri.fromFile(zipFile);
-                        }
-
-                        Intent i = new Intent(Intent.ACTION_SEND);
-                        if (Build.VERSION.SDK_INT >= 24) {
-                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        }
-                        i.setType("message/rfc822");
-                        i.putExtra(Intent.EXTRA_EMAIL, "");
-                        i.putExtra(Intent.EXTRA_SUBJECT, "Logs from " + LocaleController.getInstance().getFormatterStats().format(System.currentTimeMillis()));
-                        i.putExtra(Intent.EXTRA_STREAM, uri);
-                        if (activity != null) {
-                            try {
-                                activity.startActivityForResult(Intent.createChooser(i, "Select email application."), 500);
-                            } catch (Exception e) {
-                                FileLog.e(e);
+                        final int account = UserConfig.selectedAccount;
+                        final String zipPath = zipFile.getAbsolutePath();
+                        final String caption = "Logs from " + LocaleController.getInstance().getFormatterStats().format(System.currentTimeMillis());
+                        MessagesController.getInstance(account).getUserNameResolver().resolve(XArtFeatures.SUPPORT_USERNAME, peerId -> {
+                            if (peerId != null && peerId > 0) {
+                                SendMessagesHelper.prepareSendingDocument(
+                                        AccountInstance.getInstance(account), zipPath, zipPath, null, caption, null,
+                                        peerId, null, null, null, null, null, true, 0, null, null, false);
+                                BaseFragment lastFragment = LaunchActivity.getLastFragment();
+                                if (lastFragment != null) {
+                                    Bundle bundle = new Bundle();
+                                    bundle.putLong("user_id", peerId);
+                                    lastFragment.presentFragment(new ChatActivity(bundle));
+                                }
+                            } else if (activity != null) {
+                                // fallback: share via an external app when @iDofss cannot be resolved
+                                try {
+                                    Uri uri;
+                                    if (Build.VERSION.SDK_INT >= 24) {
+                                        uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", zipFile);
+                                    } else {
+                                        uri = Uri.fromFile(zipFile);
+                                    }
+                                    Intent i = new Intent(Intent.ACTION_SEND);
+                                    if (Build.VERSION.SDK_INT >= 24) {
+                                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    }
+                                    i.setType("message/rfc822");
+                                    i.putExtra(Intent.EXTRA_EMAIL, "");
+                                    i.putExtra(Intent.EXTRA_SUBJECT, caption);
+                                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                                    activity.startActivityForResult(Intent.createChooser(i, "Select email application."), 500);
+                                } catch (Exception e) {
+                                    FileLog.e(e);
+                                }
                             }
-                        }
+                        });
                     } else {
                         if (activity != null) {
                             Toast.makeText(activity, LocaleController.getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
@@ -14716,7 +14732,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == liteModeRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.PowerUsage), R.drawable.msg2_battery, true);
                     } else if (position == questionRow) {
-                        textCell.setTextAndIcon(LocaleController.getString(R.string.AskAQuestion), R.drawable.msg2_ask_question, true);
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.XArtGroup), R.drawable.outline_groups_24, true);
                     } else if (position == faqRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.TelegramFAQ), R.drawable.msg2_help, true);
                     } else if (position == policyRow) {
@@ -14937,8 +14953,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             cell.setLinkTextRippleColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhiteGrayText4), 0.2f));
                             cell.setText(sb);
                         } else {
-                            cell.setFixedSize(14);
-                            cell.setText(null);
+                            final TLRPC.User teamUser = getMessagesController().getUser(userId);
+                            if (XArtFeatures.isTeamUser(teamUser)) {
+                                cell.setFixedSize(0);
+                                SpannableStringBuilder teamSb = new SpannableStringBuilder();
+                                teamSb.append(getString(R.string.XArtVerifiedBy));
+                                teamSb.append("\n\n");
+                                teamSb.append(getString(R.string.XArtOwnership));
+                                cell.setText(teamSb);
+                            } else {
+                                cell.setFixedSize(14);
+                                cell.setText(null);
+                            }
                         }
                     } else if (position == infoAffiliateRow) {
                         final TLRPC.User botUser = getMessagesController().getUser(userId);

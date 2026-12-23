@@ -5,11 +5,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
-/** Opens the xArtelegram support account in an official Telegram app, else in the browser. */
+/** Resolves the xArtelegram support account (@iDofss) inside the app; kept for legacy callers. */
 public final class SupportContact {
 
-    public static final String USERNAME = "@idofss";
-    private static final String DOMAIN = "idofss";
+    public static final String USERNAME = "@iDofss";
+    private static final String DOMAIN = "iDofss";
     private static final String[] OFFICIAL_PACKAGES = {"org.telegram.messenger", "org.telegram.messenger.web"};
 
     private SupportContact() {}

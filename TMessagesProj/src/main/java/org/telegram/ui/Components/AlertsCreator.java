@@ -99,6 +99,7 @@ import org.telegram.messenger.SecretChatHelper;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SupportContact;
+import org.telegram.messenger.XArtFeatures;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -1910,16 +1911,13 @@ public class AlertsCreator {
         return path.matches("^/\\w*/[^\\d]*(?:\\?startapp=.*?|)$");
     }
 
+    /** Opens the xArTel support account (@iDofss) as an in-app chat. Returns null (showDialog-safe). */
     public static AlertDialog createSupportAlert(BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         if (fragment == null || fragment.getParentActivity() == null) {
             return null;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity(), resourcesProvider);
-        builder.setTitle(LocaleController.getString(R.string.AskAQuestion));
-        builder.setMessage(LocaleController.getString(R.string.XArSupportInfo));
-        builder.setPositiveButton(SupportContact.USERNAME, (dialog, which) -> SupportContact.open(fragment.getParentActivity()));
-        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
-        return builder.create();
+        MessagesController.getInstance(fragment.getCurrentAccount()).openByUserName(XArtFeatures.SUPPORT_USERNAME, fragment, 1);
+        return null;
     }
 
     public static void createImportDialogAlert(BaseFragment fragment, String title, String message, TLRPC.User user, TLRPC.Chat chat, Runnable onProcessRunnable) {
