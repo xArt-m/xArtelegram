@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppName">xArtelegram</string>
-    <string name="XArSupportInfo">Questions about xArtelegram? Write to @idofss.\n\nxArtelegram is an unofficial Telegram client.</string>
-    <string name="XArUnofficial">xArtelegram, an unofficial Telegram client</string>
-    <string name="AppNameBeta">xArtelegram</string>
+    <string name="AppName">xA Sh</string>
+    <string name="XArSupportInfo">Questions about xA Sh? Write to @idofss.\n\nxA Sh is an independent Shad multi-account messenger.</string>
+    <string name="XArUnofficial">xA Sh, an independent Shad multi-account messenger</string>
+    <string name="AppNameBeta">xA Sh</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
     <string name="LanguageNameInEnglish">English</string>
@@ -10863,8 +10863,28 @@
     <string name="MainTabsContacts">Contacts</string>
     <string name="MainTabsCalls">Calls</string>
     <string name="MainTabsChats">Chats</string>
+    <string name="MainTabsAccounts">Accounts</string>
     <string name="MainTabsProfile">Profile</string>
     <string name="MainTabsSettings">Settings</string>
+    <string name="XArtAddAccount">Add Shad account</string>
+    <string name="XArtNoAccounts">No Shad account connected yet. Add your first account below.</string>
+    <string name="XArtAccountActive">Active account</string>
+    <string name="XArtUnread">unread</string>
+    <string name="XArtRemoveAccount">Remove account</string>
+    <string name="XArtLoginTitle">Sign in to Shad</string>
+    <string name="XArtPhoneHint">Phone number</string>
+    <string name="XArtRequestCode">Send code</string>
+    <string name="XArtCodeHint">Enter the code</string>
+    <string name="XArtSignIn">Sign in</string>
+    <string name="XArtTwoStepHint">Two-step verification password</string>
+    <string name="XArtTwoStepVerify">Verify</string>
+    <string name="XArtLoginFailed">Login failed. Check the number and try again.</string>
+    <string name="XArtArchive1">Archive 1</string>
+    <string name="XArtArchive2">Archive 2</string>
+    <string name="XArtQuickMessages">Quick messages</string>
+    <string name="XArtPhoneQuickReplies">Phone quick replies</string>
+    <string name="XArtConnectedAccount">Connected account</string>
+    <string name="XArtSupport">Support: @idofss</string>
     <string name="SwitchThemeToDay">Day Mode</string>
     <string name="SwitchThemeToNight">Night Mode</string>
 

@@ -337,22 +337,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void checkContactsTabBadge() {
+        // xA Sh: INDEX_CONTACTS is the Accounts tab; the Telegram contacts-permission badge does not apply.
         if (tabsView == null || tabs[INDEX_CONTACTS] == null) {
             return;
         }
-        if (newsTabShown) {
-            tabs[INDEX_CONTACTS].setCounter(null, true, false);
-            return;
-        }
-        final boolean hasPermission = ContactsController.hasContactsPermission();
-        if (hasPermission) {
-            MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts2", true).apply();
-        }
-        if (UserConfig.getInstance(currentAccount).syncContacts && !hasPermission && MessagesController.getGlobalNotificationsSettings().getBoolean("askAboutContacts2", true)) {
-            tabs[INDEX_CONTACTS].setCounter("!", true, true);
-        } else {
-            tabs[INDEX_CONTACTS].setCounter(null, true, true);
-        }
+        tabs[INDEX_CONTACTS].setCounter(null, true, false);
     }
 
     @Override
@@ -1091,7 +1080,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
         } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
-            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
+            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"),ium"), or the user's Calls tab
         }
     }
 
@@ -1466,5 +1455,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         super.addThemeColorKeys(keys);
         keys.add(Theme.key_dialogBackground);
         keys.add(Theme.key_windowBackgroundWhite);
+    }
+}
+windowBackgroundWhite);
     }
 }
