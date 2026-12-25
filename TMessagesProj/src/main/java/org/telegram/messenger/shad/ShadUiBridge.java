@@ -27,7 +27,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.text.TextUtils;
-import android.util.LongSparseArray;
+import androidx.collection.LongSparseArray;
 
 import androidx.core.app.NotificationCompat;
 
