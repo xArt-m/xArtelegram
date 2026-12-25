@@ -1,6 +1,6 @@
-# xA Sh (xArt Sh) 1.06
+# xA Sh (xArt Sh) 1.07
 
-Independent multi-account **Shad Messenger** manager for Android (package `com.xart.sh.manager`, version `1.06` / code `105`).
+Independent multi-account **Shad Messenger** manager for Android (package `com.xart.sh.manager`, version `1.07` / code `105`).
 
 The user interface, animations, theme engine (including Telegram `.attheme` theme files) and architecture are derived from the official Telegram Android open-source client (GPL-2.0-or-later). All networking in this application is **Shad** — there is no Telegram/MTProto connectivity, no Telegram account, and no Telegram server is contacted for messaging.
 

@@ -120,7 +120,7 @@ public class XArtAccountsActivity extends BaseFragment implements MainTabsActivi
         add.setTextSize(16);
         add.setGravity(Gravity.CENTER);
         add.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16));
-        add.setOnClickListener(v -> presentFragment(new XArtLoginActivity()));
+        add.setOnClickListener(v -> presentFragment(new LoginActivity()));
         container.addView(add, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0f, 0, AndroidUtilities.dp(8), 0, 0));
     }
 

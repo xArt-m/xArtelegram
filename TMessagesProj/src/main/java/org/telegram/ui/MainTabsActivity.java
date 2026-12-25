@@ -371,7 +371,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
-        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> { presentFragment(new XArtLoginActivity()); return true; }); // long-press Accounts = add Shad account
+        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> { presentFragment(new LoginActivity()); return true; }); // long-press Accounts = add Shad account
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
         tabs[INDEX_SETTINGS].setOnLongClickListener(this::openAccountSelector);
 

@@ -1,4 +1,4 @@
-# xA Sh — Shad API documentation & capability matrix
+# xA Sh 1.07 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -78,3 +78,20 @@ authorized account. Status classes:
   (seen via `seenChats`); there is no simulated ticks system.
 
 Support: Telegram **@idofss**.
+
+## 1.07 changes
+
+- **Login UI is now the original Telegram `LoginActivity`** (phone / password /
+  code pages, same layout & animations, xArt "S" branding via existing launcher
+  assets). The handmade `XArtLoginActivity` (the 1.06 black-screen suspect) was
+  removed. `LoginActivity` runs a server-driven Shad state machine:
+  Phone -> (Password if server demands) -> Code -> Session, using the same
+  SlideViews and error dialogs as stock Telegram.
+- **Unified Inbox is bound to the stock `DialogsActivity`** through
+  `ShadUnifiedAdapter`: real Shad chats/messages (all accounts, sorted by last
+  activity, unread counts, owner-account routing) are mapped to synthetic
+  TLRPC display objects in shell account-0 storage. No MTProto traffic is
+  generated for them. Opening a chat uses the stock `ChatActivity`; sending
+  is intercepted in `SendMessagesHelper` and executed on the owning Shad
+  account (including file upload for media sends).
+- Statuses below remain honest: nothing is VERIFIED on a live account yet.

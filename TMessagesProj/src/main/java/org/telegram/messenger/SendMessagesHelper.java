@@ -4439,6 +4439,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendMessage(SendMessageParams sendMessageParams) {
+        // xA Sh: synthetic Shad dialogs are sent through the owning Shad account,
+        // never through MTProto. See ShadUnifiedAdapter.handleSend.
+        try {
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, sendMessageParams.peer)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext).handleSend(sendMessageParams);
+                return;
+            }
+        } catch (Exception ignore) {
+        }
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
                 sendMessageParams.sendMessageChatArguments : SendMessageChatArguments.EMPTY;
         String message = sendMessageParams.message;

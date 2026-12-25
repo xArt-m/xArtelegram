@@ -576,6 +576,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     org.telegram.messenger.shad.ShadUpdates.getInstance().start(acc);
                 }
             }
+            org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(this).seedAllAsync();
         } catch (Exception ignore) {
         }
         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
@@ -1136,8 +1137,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private BaseFragment getClientNotActivatedFragment() {
-        // xA Sh: there is no Telegram login. The first-run screen is the Shad login.
-        return new XArtLoginActivity();
+        // xA Sh: the ORIGINAL Telegram login UI, driven by the Shad backend
+        // state machine inside LoginActivity (Phone -> Password -> Code).
+        return new LoginActivity();
     }
 
     public FireworksOverlay getFireworksOverlay() {

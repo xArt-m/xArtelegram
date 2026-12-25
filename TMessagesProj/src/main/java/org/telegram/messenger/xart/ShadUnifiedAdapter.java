@@ -1,0 +1,745 @@
+/*
+ * xA Sh — Unified Inbox adapter (Telegram UI shell <-> Shad data).
+ *
+ * ONE DialogsActivity shows the private conversations of EVERY connected
+ * Shad account, sorted by last activity, without any account switching.
+ * Shad data is mapped onto the Telegram UI shell through synthetic TLRPC
+ * objects stored in the shell account-0 storage (pure display adapter):
+ * no MTProto request is ever issued for them, and every operation is
+ * executed on the owning Shad account through the real Shad API.
+ *
+ * Identity model (collision-free, persisted):
+ *   conversationKey = accountId + "|" + objectGuid        -> dialogId (signed long)
+ *   messageKey      = accountId + "|" + objectGuid + "|" + shadMessageId -> synth int id
+ * Synthetic user ids start at 4.0e12, group chats at 4.2e12, channels at
+ * 4.3e12 (real Telegram ids never reach these ranges in practice).
+ * The shell account-0 "current user" is the FIRST Shad account's self user,
+ * which is what makes the stock Telegram screens render at all; outgoing
+ * messages from other Shad accounts carry out=true so they render on the
+ * correct side regardless.
+ */
+
+package org.telegram.messenger.xart;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.SendMessagesHelper;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.shad.ShadAccount;
+import org.telegram.messenger.shad.ShadAccountManager;
+import org.telegram.messenger.shad.ShadAuth;
+import org.telegram.messenger.shad.ShadConfig;
+import org.telegram.messenger.shad.ShadMedia;
+import org.telegram.messenger.shad.ShadMessaging;
+import org.telegram.messenger.shad.ShadModels;
+import org.telegram.messenger.shad.ShadUpdates;
+import org.telegram.tgnet.TLRPC;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
+
+    public static final int SHELL_ACCOUNT = 0;
+
+    private static final String PREFS = "xart_sh_synth";
+    private static final String KEY_STATE = "state_v1";
+    private static final long USER_BASE = 4_000_000_000_000L;
+    private static final long CHAT_BASE = 4_200_000_000_000L;
+    private static final long CHANNEL_BASE = 4_300_000_000_000L;
+    private static final int HISTORY_LIMIT = 30;
+
+    private static ShadUnifiedAdapter instance;
+
+    private final Context appContext;
+    private final SharedPreferences prefs;
+
+    // persisted registry
+    private final Map<String, Long> convToDialog = new HashMap<>();
+    private final Map<String, Long> selfToSynth = new HashMap<>();
+    private final Map<String, Integer> msgToSynth = new HashMap<>();
+    private final Map<String, Integer> msgCounters = new HashMap<>();
+    private long userCounter;
+    private long chatCounter;
+    private long channelCounter;
+
+    // in-memory indexes
+    private final Map<Long, String[]> dialogToConv = new HashMap<>();      // dialogId -> {accountId, guid}
+    private final Map<String, Integer> synthMsgToShad = new HashMap<>();   // convKey|synthInt -> shadMsgId
+    private final Map<String, ShadModels.ShadChat> chatCache = new HashMap<>();
+    private final Set<String> seededAccounts = new HashSet<>();
+    private boolean listenerRegistered;
+    private boolean shellSelfSet;
+
+    public static synchronized ShadUnifiedAdapter getInstance(@NonNull Context context) {
+        if (instance == null) {
+            instance = new ShadUnifiedAdapter(context.getApplicationContext());
+        }
+        return instance;
+    }
+
+    private ShadUnifiedAdapter(@NonNull Context context) {
+        this.appContext = context;
+        this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        load();
+    }
+
+    // ------------------------------------------------------------------ state
+
+    private void load() {
+        try {
+            String raw = prefs.getString(KEY_STATE, null);
+            if (TextUtils.isEmpty(raw)) {
+                return;
+            }
+            JSONObject o = new JSONObject(raw);
+            userCounter = o.optLong("userCounter", 0);
+            chatCounter = o.optLong("chatCounter", 0);
+            channelCounter = o.optLong("channelCounter", 0);
+            JSONObject conv = o.optJSONObject("conv");
+            if (conv != null) {
+                Iterator<String> it = conv.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    convToDialog.put(k, conv.optLong(k, 0));
+                }
+            }
+            JSONObject self = o.optJSONObject("self");
+            if (self != null) {
+                Iterator<String> it = self.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    selfToSynth.put(k, self.optLong(k, 0));
+                }
+            }
+            JSONObject msgs = o.optJSONObject("msgs");
+            if (msgs != null) {
+                Iterator<String> it = msgs.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    msgToSynth.put(k, msgs.optInt(k, 0));
+                }
+            }
+            JSONObject ctrs = o.optJSONObject("ctrs");
+            if (ctrs != null) {
+                Iterator<String> it = ctrs.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    msgCounters.put(k, ctrs.optInt(k, 0));
+                }
+            }
+            rebuildIndexes();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void rebuildIndexes() {
+        dialogToConv.clear();
+        synthMsgToShad.clear();
+        for (Map.Entry<String, Long> e : convToDialog.entrySet()) {
+            String[] parts = e.getKey().split("\\|", 2);
+            if (parts.length == 2) {
+                dialogToConv.put(e.getValue(), parts);
+            }
+        }
+        for (Map.Entry<String, Integer> e : msgToSynth.entrySet()) {
+            String k = e.getKey();
+            int last = k.lastIndexOf('|');
+            if (last > 0) {
+                synthMsgToShad.put(k.substring(0, last) + "|" + e.getValue(), k.substring(last + 1));
+            }
+        }
+    }
+
+    private synchronized void persist() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("userCounter", userCounter);
+            o.put("chatCounter", chatCounter);
+            o.put("channelCounter", channelCounter);
+            JSONObject conv = new JSONObject();
+            for (Map.Entry<String, Long> e : convToDialog.entrySet()) {
+                conv.put(e.getKey(), e.getValue());
+            }
+            o.put("conv", conv);
+            JSONObject self = new JSONObject();
+            for (Map.Entry<String, Long> e : selfToSynth.entrySet()) {
+                self.put(e.getKey(), e.getValue());
+            }
+            o.put("self", self);
+            JSONObject msgs = new JSONObject();
+            for (Map.Entry<String, Integer> e : msgToSynth.entrySet()) {
+                msgs.put(e.getKey(), e.getValue());
+            }
+            o.put("msgs", msgs);
+            JSONObject ctrs = new JSONObject();
+            for (Map.Entry<String, Integer> e : msgCounters.entrySet()) {
+                ctrs.put(e.getKey(), e.getValue());
+            }
+            o.put("ctrs", ctrs);
+            prefs.edit().putString(KEY_STATE, o.toString()).apply();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    // ------------------------------------------------------------- id mapping
+
+    private static String convKey(@NonNull String accountId, @NonNull String guid) {
+        return accountId + "|" + guid;
+    }
+
+    private synchronized long dialogIdFor(@NonNull String accountId, @NonNull ShadModels.ShadChat chat) {
+        String key = convKey(accountId, chat.chatGuid);
+        Long existing = convToDialog.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        long id;
+        if (chat.type == 1) {
+            id = -(CHAT_BASE + (++chatCounter));
+        } else if (chat.type == 2) {
+            id = -(CHANNEL_BASE + (++channelCounter));
+        } else {
+            id = USER_BASE + (++userCounter);
+        }
+        convToDialog.put(key, id);
+        dialogToConv.put(id, new String[]{accountId, chat.chatGuid});
+        chatCache.put(key, chat);
+        persist();
+        return id;
+    }
+
+    private synchronized long selfSynthId(@NonNull String accountId) {
+        Long existing = selfToSynth.get(accountId);
+        if (existing != null) {
+            return existing;
+        }
+        long id = USER_BASE + (++userCounter);
+        selfToSynth.put(accountId, id);
+        persist();
+        return id;
+    }
+
+    private synchronized int synthMsgId(@NonNull String accountId, @NonNull String guid, @NonNull String shadMsgId) {
+        String key = accountId + "|" + guid + "|" + shadMsgId;
+        Integer existing = msgToSynth.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        String ck = convKey(accountId, guid);
+        int next = msgCounters.getOrDefault(ck, 0) + 1;
+        msgCounters.put(ck, next);
+        msgToSynth.put(key, next);
+        synthMsgToShad.put(ck + "|" + next, shadMsgId);
+        persist();
+        return next;
+    }
+
+    @Nullable
+    public synchronized String shadMsgIdForSynth(long dialogId, int synthMsgId) {
+        String[] conv = dialogToConv.get(dialogId);
+        if (conv == null) {
+            return null;
+        }
+        return synthMsgToShad.get(convKey(conv[0], conv[1]) + "|" + synthMsgId);
+    }
+
+    public synchronized boolean isShadDialog(long dialogId) {
+        return dialogToConv.containsKey(dialogId);
+    }
+
+    @Nullable
+    public synchronized ShadAccount accountForDialog(long dialogId) {
+        String[] conv = dialogToConv.get(dialogId);
+        if (conv == null) {
+            return null;
+        }
+        return ShadAccountManager.getInstance(appContext).get(conv[0]);
+    }
+
+    @Nullable
+    public synchronized String guidForDialog(long dialogId) {
+        String[] conv = dialogToConv.get(dialogId);
+        return conv != null ? conv[1] : null;
+    }
+
+    // --------------------------------------------------------- TLRPC builders
+
+    @NonNull
+    private TLRPC.User buildSelfUser(@NonNull ShadAccount account) {
+        long id = selfSynthId(account.getId());
+        TLRPC.TL_user user = new TLRPC.TL_user();
+        user.id = id;
+        ShadModels.ShadUser me = null;
+        try {
+            me = ShadMessaging.getUserInfo(account, null);
+        } catch (Exception ignore) {
+        }
+        String first = me != null ? me.firstName : "";
+        String last = me != null ? me.lastName : "";
+        user.first_name = first;
+        user.last_name = last;
+        user.username = me != null ? me.username : null;
+        user.phone = me != null ? me.phoneNumber : account.session.phoneNumber;
+        user.photo = new TLRPC.TL_userProfilePhotoEmpty();
+        user.status = new TLRPC.TL_userStatusOnline();
+        user.self = true;
+        user.verified = me != null && me.verified;
+        return user;
+    }
+
+    private synchronized void ensureShellSelf(@NonNull ShadAccount account) {
+        if (shellSelfSet) {
+            return;
+        }
+        try {
+            TLRPC.User self = buildSelfUser(account);
+            ArrayList<TLRPC.User> selfList = new ArrayList<>();
+            selfList.add(self);
+            MessagesController.getInstance(SHELL_ACCOUNT).putUsers(selfList, false);
+            UserConfig.getInstance(SHELL_ACCOUNT).setCurrentUser(self);
+            UserConfig.getInstance(SHELL_ACCOUNT).saveConfig(true);
+            shellSelfSet = true;
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @NonNull
+    private TLRPC.Peer peerFor(@NonNull ShadModels.ShadChat chat, long dialogId) {
+        if (chat.type == 1) {
+            TLRPC.TL_peerChat peer = new TLRPC.TL_peerChat();
+            peer.chat_id = -dialogId;
+            return peer;
+        }
+        if (chat.type == 2) {
+            TLRPC.TL_peerChannel peer = new TLRPC.TL_peerChannel();
+            peer.channel_id = -dialogId;
+            return peer;
+        }
+        TLRPC.TL_peerUser peer = new TLRPC.TL_peerUser();
+        peer.user_id = dialogId;
+        return peer;
+    }
+
+    @Nullable
+    private TLRPC.User buildPeerUser(@NonNull ShadModels.ShadChat chat, long dialogId) {
+        if (chat.type == 1 || chat.type == 2) {
+            return null;
+        }
+        TLRPC.TL_user user = new TLRPC.TL_user();
+        user.id = dialogId;
+        String title = chat.title != null ? chat.title.trim() : "";
+        int sp = title.indexOf(' ');
+        if (sp > 0) {
+            user.first_name = title.substring(0, sp);
+            user.last_name = title.substring(sp + 1).trim();
+        } else {
+            user.first_name = title;
+            user.last_name = "";
+        }
+        user.username = chat.username;
+        user.photo = new TLRPC.TL_userProfilePhotoEmpty();
+        TLRPC.TL_userStatusOffline status = new TLRPC.TL_userStatusOffline();
+        status.was_online = (int) (System.currentTimeMillis() / 1000);
+        user.status = status;
+        user.bot = chat.type == 3;
+        return user;
+    }
+
+    @Nullable
+    private TLRPC.Chat buildPeerChat(@NonNull ShadModels.ShadChat chat, long dialogId) {
+        if (chat.type == 0 || chat.type == 3) {
+            return null;
+        }
+        TLRPC.Chat result;
+        if (chat.type == 2) {
+            TLRPC.TL_channel channel = new TLRPC.TL_channel();
+            channel.broadcast = true;
+            result = channel;
+        } else {
+            result = new TLRPC.TL_chat();
+        }
+        result.id = -dialogId;
+        result.title = chat.title != null ? chat.title : "";
+        result.username = chat.username;
+        result.photo = new TLRPC.TL_chatPhotoEmpty();
+        result.participants_count = 0;
+        result.date = (int) (System.currentTimeMillis() / 1000);
+        result.version = 1;
+        return result;
+    }
+
+    @NonNull
+    private TLRPC.Message toTlMessage(@NonNull ShadAccount account, @NonNull String guid,
+                                      @NonNull ShadModels.ShadMessage m) {
+        String accountId = account.getId();
+        long dialogId = convToDialog.getOrDefault(convKey(accountId, guid), 0L);
+        ShadModels.ShadChat chat = chatCache.get(convKey(accountId, guid));
+
+        TLRPC.TL_message msg = new TLRPC.TL_message();
+        msg.id = synthMsgId(accountId, guid, m.messageId != null ? m.messageId : "");
+        msg.date = m.date > 0 ? (int) m.date : (int) (System.currentTimeMillis() / 1000);
+        msg.message = m.text != null ? m.text : "";
+
+        TLRPC.Peer peer;
+        if (chat != null) {
+            peer = peerFor(chat, dialogId);
+        } else {
+            TLRPC.TL_peerUser p = new TLRPC.TL_peerUser();
+            p.user_id = dialogId;
+            peer = p;
+        }
+        msg.peer_id = peer;
+
+        boolean fromSelf = m.outgoing
+                || (account.session.userGuid != null && account.session.userGuid.equals(m.senderGuid));
+        TLRPC.TL_peerUser from = new TLRPC.TL_peerUser();
+        from.user_id = fromSelf ? selfSynthId(accountId) : dialogId;
+        msg.from_id = from;
+        msg.out = fromSelf;
+
+        if (!TextUtils.isEmpty(m.replyToMessageId)) {
+            TLRPC.TL_messageReplyHeader header = new TLRPC.TL_messageReplyHeader();
+            header.reply_to_msg_id = synthMsgId(accountId, guid, m.replyToMessageId);
+            msg.reply_to = header;
+        }
+
+        if (!TextUtils.isEmpty(m.fileId)) {
+            TLRPC.TL_messageMediaDocument media = new TLRPC.TL_messageMediaDocument();
+            TLRPC.TL_document doc = new TLRPC.TL_document();
+            doc.id = fileSynthId(accountId, m);
+            doc.dc_id = 1;
+            doc.size = m.fileSize;
+            doc.mime_type = !TextUtils.isEmpty(m.mimeType) ? m.mimeType : "application/octet-stream";
+            doc.file_reference = new byte[0];
+            doc.date = msg.date;
+            TLRPC.TL_documentAttributeFileName attr = new TLRPC.TL_documentAttributeFileName();
+            attr.file_name = !TextUtils.isEmpty(m.fileName) ? m.fileName : "file";
+            doc.attributes.add(attr);
+            media.document = doc;
+            msg.media = media;
+        }
+        return msg;
+    }
+
+    private long fileSynthId(@NonNull String accountId, @NonNull ShadModels.ShadMessage m) {
+        String raw = accountId + "|" + m.fileId + "|" + (m.accessHashRec != null ? m.accessHashRec : "");
+        long h = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            h = h * 31 + raw.charAt(i);
+        }
+        return 5_000_000_000_000L + Math.abs(h % 900_000_000_000L);
+    }
+
+    // -------------------------------------------------------------- seeding
+
+    public void seedAllAsync() {
+        synchronized (this) {
+            if (!listenerRegistered) {
+                ShadUpdates.getInstance().addListener(this);
+                listenerRegistered = true;
+            }
+        }
+        new Thread(() -> {
+            try {
+                for (ShadAccount account : ShadAccountManager.getInstance(appContext).getAll()) {
+                    if (account.session.authenticated) {
+                        seedAccount(account);
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            reloadDialogsUi();
+        }, "shad-seed").start();
+    }
+
+    private void seedAccount(@NonNull ShadAccount account) {
+        ensureShellSelf(account);
+        List<ShadModels.ShadChat> chats;
+        try {
+            chats = ShadMessaging.getChats(account);
+        } catch (ShadConfig.ShadException e) {
+            FileLog.e("seed getChats failed: " + e.getMessage());
+            return;
+        }
+        for (ShadModels.ShadChat chat : chats) {
+            if (chat.chatGuid == null) {
+                continue;
+            }
+            try {
+                seedChat(account, chat, true);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+        synchronized (this) {
+            seededAccounts.add(account.getId());
+        }
+    }
+
+    private void seedChat(@NonNull ShadAccount account, @NonNull ShadModels.ShadChat chat, boolean fetchHistory) {
+        long dialogId = dialogIdFor(account.getId(), chat);
+        synchronized (this) {
+            chatCache.put(convKey(account.getId(), chat.chatGuid), chat);
+        }
+
+        ArrayList<TLRPC.Message> tlMessages = new ArrayList<>();
+        ShadModels.ShadMessage top = null;
+        if (fetchHistory) {
+            try {
+                List<ShadModels.ShadMessage> history = ShadMessaging.getHistory(account, chat.chatGuid, 0, HISTORY_LIMIT);
+                history.sort(Comparator.comparingLong((ShadModels.ShadMessage m) -> m.date));
+                for (ShadModels.ShadMessage m : history) {
+                    if (TextUtils.isEmpty(m.messageId)) {
+                        continue;
+                    }
+                    tlMessages.add(toTlMessage(account, chat.chatGuid, m));
+                    top = m;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        if (!tlMessages.isEmpty()) {
+            MessagesStorage.getInstance(SHELL_ACCOUNT)
+                    .putMessages(tlMessages, false, true, false, 0, 0, 0);
+        }
+
+        TLRPC.TL_dialog dialog = new TLRPC.TL_dialog();
+        dialog.id = dialogId;
+        dialog.peer = peerFor(chat, dialogId);
+        dialog.folder_id = 0;
+        dialog.unread_count = chat.unreadCount;
+        dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+        if (top != null) {
+            dialog.top_message = synthMsgId(account.getId(), chat.chatGuid, top.messageId);
+            dialog.last_message_date = (int) top.date;
+        } else {
+            dialog.top_message = 0;
+            dialog.last_message_date = (int) chat.lastMessageDate;
+        }
+
+        TLRPC.messages_Dialogs md = new TLRPC.messages_Dialogs();
+        md.dialogs.add(dialog);
+        TLRPC.User peerUser = buildPeerUser(chat, dialogId);
+        if (peerUser != null) {
+            md.users.add(peerUser);
+            ArrayList<TLRPC.User> userList = new ArrayList<>();
+            userList.add(peerUser);
+            MessagesController.getInstance(SHELL_ACCOUNT).putUsers(userList, false);
+        }
+        TLRPC.Chat peerChat = buildPeerChat(chat, dialogId);
+        if (peerChat != null) {
+            md.chats.add(peerChat);
+            MessagesController.getInstance(SHELL_ACCOUNT).putChat(peerChat, false);
+        }
+        MessagesStorage.getInstance(SHELL_ACCOUNT).putDialogs(md, 0);
+    }
+
+    private void reloadDialogsUi() {
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                MessagesController.getInstance(SHELL_ACCOUNT).loadDialogs(0, 0, 100, false);
+                NotificationCenter.getInstance(SHELL_ACCOUNT)
+                        .postNotificationName(NotificationCenter.dialogsNeedReload);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
+    // ------------------------------------------------------- live updates
+
+    @Override
+    public void onNewMessages(@NonNull String accountId, @NonNull List<ShadModels.ShadMessage> messages) {
+        ShadAccount account = ShadAccountManager.getInstance(appContext).get(accountId);
+        if (account == null) {
+            return;
+        }
+        Map<String, List<ShadModels.ShadMessage>> byChat = new HashMap<>();
+        for (ShadModels.ShadMessage m : messages) {
+            if (TextUtils.isEmpty(m.chatGuid) || TextUtils.isEmpty(m.messageId)) {
+                continue;
+            }
+            byChat.computeIfAbsent(m.chatGuid, k -> new ArrayList<>()).add(m);
+        }
+        for (Map.Entry<String, List<ShadModels.ShadMessage>> e : byChat.entrySet()) {
+            try {
+                String key = convKey(accountId, e.getKey());
+                ShadModels.ShadChat chat;
+                synchronized (this) {
+                    chat = chatCache.get(key);
+                }
+                if (chat == null) {
+                    // Unknown conversation: fetch the chat list once to learn its meta.
+                    for (ShadModels.ShadChat c : ShadMessaging.getChats(account)) {
+                        if (e.getKey().equals(c.chatGuid)) {
+                            chat = c;
+                            break;
+                        }
+                    }
+                }
+                if (chat == null) {
+                    continue;
+                }
+                long dialogId = dialogIdFor(accountId, chat);
+                ArrayList<TLRPC.Message> tlMessages = new ArrayList<>();
+                ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                for (ShadModels.ShadMessage m : e.getValue()) {
+                    TLRPC.Message tl = toTlMessage(account, e.getKey(), m);
+                    tlMessages.add(tl);
+                    messageObjects.add(new MessageObject(SHELL_ACCOUNT, tl, false, false));
+                }
+                MessagesStorage.getInstance(SHELL_ACCOUNT)
+                        .putMessages(tlMessages, false, true, false, 0, 0, 0);
+                final long did = dialogId;
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        MessagesController.getInstance(SHELL_ACCOUNT)
+                                .updateInterfaceWithMessages(did, messageObjects, 0);
+                    } catch (Exception ex) {
+                        FileLog.e(ex);
+                    }
+                });
+            } catch (Exception ex) {
+                FileLog.e(ex);
+            }
+        }
+    }
+
+    @Override
+    public void onStatusChanged(@NonNull String accountId, @NonNull ShadAccount.Status status, @Nullable String error) {
+        if (status == ShadAccount.Status.CONNECTED) {
+            boolean already;
+            synchronized (this) {
+                already = seededAccounts.contains(accountId);
+            }
+            if (!already) {
+                ShadAccount account = ShadAccountManager.getInstance(appContext).get(accountId);
+                if (account != null) {
+                    new Thread(() -> {
+                        try {
+                            seedAccount(account);
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                        reloadDialogsUi();
+                    }, "shad-seed-live").start();
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- send
+
+    /**
+     * Executes a Telegram-shell send on the OWNING Shad account. Called from
+     * SendMessagesHelper for synthetic Shad dialogs only. The message appears
+     * in the chat after the real server acknowledgement (no fake bubble).
+     */
+    public void handleSend(@NonNull SendMessagesHelper.SendMessageParams params) {
+        final long dialogId = params.peer;
+        final ShadAccount account = accountForDialog(dialogId);
+        final String guid = guidForDialog(dialogId);
+        if (account == null || guid == null) {
+            toast("Shad send failed: unknown conversation");
+            return;
+        }
+        final String replyShadId = params.replyToMsg != null
+                ? shadMsgIdForSynth(dialogId, params.replyToMsg.getId()) : null;
+        final String path = params.path;
+        final boolean isMedia = path != null && new File(path).exists();
+        final String text = params.message != null ? params.message : "";
+        final String caption = params.caption != null ? params.caption : "";
+
+        new Thread(() -> {
+            ShadModels.ShadMessage sent = null;
+            try {
+                if (isMedia) {
+                    File file = new File(path);
+                    String type = params.photo != null ? "Image" : "File";
+                    ShadMedia.FileRef ref = ShadMedia.uploadFile(account, file, null, null);
+                    sent = ShadMedia.sendUploadedFile(account, guid, ref, type,
+                            !TextUtils.isEmpty(caption) ? caption : text, replyShadId);
+                } else {
+                    sent = ShadMessaging.sendText(account, guid, text, replyShadId);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                final String msg = e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> toast("Shad send failed: " + msg));
+                return;
+            }
+            if (sent == null || TextUtils.isEmpty(sent.messageId)) {
+                AndroidUtilities.runOnUIThread(() -> toast("Shad send failed: empty server response"));
+                return;
+            }
+            try {
+                TLRPC.Message tl = toTlMessage(account, guid, sent);
+                ArrayList<TLRPC.Message> list = new ArrayList<>();
+                list.add(tl);
+                MessagesStorage.getInstance(SHELL_ACCOUNT)
+                        .putMessages(list, false, true, false, 0, 0, 0);
+                ArrayList<MessageObject> objs = new ArrayList<>();
+                objs.add(new MessageObject(SHELL_ACCOUNT, tl, false, false));
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        MessagesController.getInstance(SHELL_ACCOUNT)
+                                .updateInterfaceWithMessages(dialogId, objs, 0);
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                });
+                try {
+                    ShadMessaging.markAsRead(account, guid, sent.messageId);
+                } catch (Exception ignore) {
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }, "shad-send").start();
+    }
+
+    private void toast(@NonNull String msg) {
+        try {
+            Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show();
+        } catch (Exception ignore) {
+        }
+    }
+
+    /** Reference kept for callers that only have a Context (e.g. SendMessagesHelper). */
+    public static boolean isShadDialogFor(@NonNull Context context, long dialogId) {
+        return getInstance(context).isShadDialog(dialogId);
+    }
+
+    @SuppressWarnings("unused")
+    private static Context fallbackContext() {
+        return ApplicationLoader.applicationContext;
+    }
+}

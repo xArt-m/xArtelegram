@@ -348,6 +348,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @ActivityMode
     private int activityMode = MODE_LOGIN;
+    private org.telegram.messenger.shad.ShadSession shadSession; // xA Sh login state
 
     private String cancelDeletionPhone;
     private Bundle cancelDeletionParams;
@@ -1669,6 +1670,31 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         } else if (getParentActivity() instanceof ExternalActionActivity) {
             ((ExternalActionActivity) getParentActivity()).onFinishLogin();
         }
+    }
+
+    private boolean isShadLoginMode() {
+        return activityMode == MODE_LOGIN;
+    }
+
+    private void shadFinishLogin(org.telegram.messenger.shad.ShadSession session) {
+        try {
+            org.telegram.messenger.shad.ShadAccount account = org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext).addAccount(session);
+            org.telegram.messenger.shad.ShadUpdates.getInstance().start(account);
+            org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(ApplicationLoader.applicationContext).seedAllAsync();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        needFinishActivity(false, false, 0);
+    }
+
+    private TLRPC.TL_auth_sentCode shadFabricateSentCode() {
+        TLRPC.TL_auth_sentCode sent = new TLRPC.TL_auth_sentCode();
+        TLRPC.TL_auth_sentCodeTypeSms sms = new TLRPC.TL_auth_sentCodeTypeSms();
+        sms.length = 6;
+        sent.type = sms;
+        sent.phone_code_hash = shadSession != null && shadSession.phoneCodeHash != null ? shadSession.phoneCodeHash : "";
+        sent.timeout = 60;
+        return sent;
     }
 
     private void fakeSuccess() {
@@ -3222,6 +3248,44 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             phoneInputData.phoneNumber = "+" + codeField.getText() + " " + phoneField.getText();
             phoneInputData.country = currentCountry;
             phoneInputData.patterns = phoneFormatMap.get(codeField.getText().toString());
+            // xA Sh: real Shad sendCode through the original Telegram phone page.
+            // State machine is server-driven: code page on success, password page
+            // when the server demands the two-step passcode first.
+            if (isShadLoginMode()) {
+                nextPressed = true;
+                needShowProgress(-1);
+                final String shadPhone = phone;
+                new Thread(() -> {
+                    org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                    try {
+                        if (shadSession == null) {
+                            shadSession = org.telegram.messenger.shad.ShadSession.create("acc_" + System.currentTimeMillis());
+                        }
+                        org.telegram.messenger.shad.ShadAuth.requestCode(ApplicationLoader.applicationContext, shadSession, shadPhone);
+                    } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                        failure = e;
+                    }
+                    final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        nextPressed = false;
+                        needHideProgress(false);
+                        if (err == null) {
+                            fillNextCodeParams(params, shadFabricateSentCode());
+                        } else if (org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
+                            Bundle bundle = new Bundle();
+                            bundle.putString("phoneFormated", shadPhone);
+                            setPage(VIEW_PASSWORD, true, bundle, false);
+                        } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+                        } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK) {
+                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                        } else {
+                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                        }
+                    });
+                }).start();
+                return;
+            }
             int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 nextPressed = false;
                 if (error == null) {
@@ -5108,6 +5172,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     break;
                 }
                 default: {
+                    // xA Sh: real Shad signIn through the original Telegram code page.
+                    if (isShadLoginMode()) {
+                        shadSignIn(code);
+                        break;
+                    }
                     TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
                     req.phone_number = requestPhone;
                     req.phone_code = code;
@@ -5233,6 +5302,74 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     break;
                 }
             }
+        }
+
+        private void shadSignIn(String code) {
+            if (shadSession == null) {
+                needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred));
+                return;
+            }
+            destroyTimer();
+            codeFieldContainer.isFocusSuppressed = true;
+            for (CodeNumberField f : codeFieldContainer.codeField) {
+                f.animateFocusedProgress(0);
+            }
+            tryShowProgress(-1, true);
+            showDoneButton(true, true);
+            new Thread(() -> {
+                org.telegram.messenger.shad.ShadSession result = null;
+                org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                try {
+                    result = org.telegram.messenger.shad.ShadAuth.signIn(ApplicationLoader.applicationContext, shadSession, code);
+                } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                    failure = e;
+                }
+                final org.telegram.messenger.shad.ShadSession res = result;
+                final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                AndroidUtilities.runOnUIThread(() -> {
+                    tryHideProgress(false, true);
+                    codeFieldContainer.isFocusSuppressed = false;
+                    if (err == null && res != null && res.authenticated) {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        destroyTimer();
+                        destroyCodeTimer();
+                        animateSuccess(() -> shadFinishLogin(res));
+                    } else if (err == null && res != null) {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        destroyTimer();
+                        destroyCodeTimer();
+                        Bundle bundle = new Bundle();
+                        bundle.putString("phoneFormated", requestPhone);
+                        bundle.putString("phoneHash", phoneHash);
+                        bundle.putString("code", code);
+                        animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
+                    } else if (err != null && org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        destroyTimer();
+                        destroyCodeTimer();
+                        Bundle bundle = new Bundle();
+                        bundle.putString("phoneFormated", requestPhone);
+                        bundle.putString("phoneHash", phoneHash);
+                        bundle.putString("code", code);
+                        animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
+                    } else if (err != null && err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+                    } else if (err != null && err.kind != org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL) {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                    } else {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        shakeWrongCode();
+                    }
+                });
+            }).start();
         }
 
         private void animateSuccess(Runnable callback) {
@@ -5794,6 +5931,49 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             }
         }
 
+        private void shadPasswordSubmit() {
+            String password = codeField.getText().toString();
+            if (password.length() == 0) {
+                onPasscodeError(false);
+                return;
+            }
+            if (shadSession == null) {
+                needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred));
+                return;
+            }
+            nextPressed = true;
+            needShowProgress(0);
+            new Thread(() -> {
+                org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                try {
+                    org.telegram.messenger.shad.ShadAuth.twoStepVerify(ApplicationLoader.applicationContext, shadSession, password);
+                } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                    failure = e;
+                }
+                final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                AndroidUtilities.runOnUIThread(() -> {
+                    nextPressed = false;
+                    needHideProgress(false);
+                    if (err == null) {
+                        Bundle params = new Bundle();
+                        if (requestPhone != null) {
+                            params.putString("phoneFormated", requestPhone);
+                            params.putString("phone", requestPhone);
+                            params.putString("ephone", requestPhone);
+                        }
+                        fillNextCodeParams(params, shadFabricateSentCode());
+                    } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+                    } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK
+                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER) {
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                    } else {
+                        onPasscodeError(true);
+                    }
+                });
+            }).start();
+        }
+
         private void onPasscodeError(boolean clear) {
             if (getParentActivity() == null) {
                 return;
@@ -5807,6 +5987,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         @Override
         public void onNextPressed(String code) {
             if (nextPressed) {
+                return;
+            }
+
+            // xA Sh: verify the Shad two-step passcode, then the server sends
+            // a fresh login code (Phone -> Password -> Code order).
+            if (isShadLoginMode()) {
+                shadPasswordSubmit();
                 return;
             }
 

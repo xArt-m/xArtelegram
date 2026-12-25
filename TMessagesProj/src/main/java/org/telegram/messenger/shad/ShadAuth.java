@@ -314,6 +314,22 @@ public final class ShadAuth {
         return sb.toString();
     }
 
+    /**
+     * True when a failure indicates the server wants the two-step passcode
+     * (matched on the server status/message, never logged values). Used by the
+     * Telegram login UI state machine to route Phone -> Password -> Code.
+     */
+    public static boolean isTwoStepRequired(@Nullable ShadException e) {
+        if (e == null) {
+            return false;
+        }
+        String st = e.serverStatus != null ? e.serverStatus : "";
+        String msg = e.getMessage() != null ? e.getMessage() : "";
+        String all = (st + " " + msg).toUpperCase();
+        return all.contains("TWO_STEP") || all.contains("TWOSTEP") || all.contains("PASSCODE")
+                || all.contains("PASSWORD") || all.contains("PASS_KEY") || all.contains("PASSKEY");
+    }
+
     private static boolean isTwoStepStatus(@Nullable String status) {
         if (status == null) {
             return false;

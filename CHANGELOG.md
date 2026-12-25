@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.07 (107)
+- Replaced the handmade login screen (1.06 black screen) with the original Telegram
+  LoginActivity UI driven by a server-driven Shad state machine
+  (Phone -> Password-if-required -> Code). Same pages/animations/errors as stock.
+- Bound the unified multi-account inbox into DialogsActivity via ShadUnifiedAdapter:
+  all Shad accounts' conversations in one list, sorted by activity, unread counts,
+  owner-account routing for sends; ChatActivity history seeded from real getMessages.
+- Send path intercepted in SendMessagesHelper: sends (text + media upload) execute
+  on the conversation's owning Shad account, appear after real server ack.
+- Removed XArtLoginActivity entirely.
+
+
 ## 1.06 (106)
 - Replaced the placeholder Shad transport with the real API v6 wire protocol
   (handshake/authenticated envelopes, transformV6, RSA sign/OAEP, host failover).
