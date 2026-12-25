@@ -53,3 +53,14 @@ This fork targets a broad Android device range: `minSdk 23`, `compileSdk 36`, an
 For the one-command build, use `./build.sh` on a network-enabled Ubuntu/Debian x86_64 machine with JDK 21, Git, curl, unzip, Python 3, and sufficient disk space. The script installs Android SDK 36, NDK 27.2.12479018, and CMake 3.22.1, fetches the pinned native dependencies, and builds the AFat debug APK.
 
 Telegram API credentials must be supplied locally using environment variables or `local.properties` (`TELEGRAM_API_ID` and `TELEGRAM_API_HASH`). Never commit `local.properties`. Firebase push notifications require a Firebase project configured for `com.xartelegram.app`; see `FIREBASE_SETUP_FA.md`. A release APK also requires the owner's own signing keystore and passwords.
+
+## xArt Sh standalone app
+
+The standalone Shad-only Android app lives in `TMessagesProj_AppShad/`. It uses application ID `com.xart.sh.manager` and version `1.05` (code `105`), and compiles only the Shad adapter and shared text helper—not Telegram's native stack or Telegram app components. With JDK 21 and Android SDK/build-tools 36 installed, build it without Telegram credentials or NDK downloads:
+
+```bash
+cd TMessagesProj_AppShad
+../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug
+```
+
+The debug-signed APK is `TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk`. It is for development/testing, not a Play Store release. The **Build xArt Sh APK** GitHub Actions workflow also runs the Shad unit tests and uploads this APK. Shad API behavior comes from public community reverse-engineered references and has not been live-verified; see `SHAD_API_STATUS_FA.md` and `THIRD_PARTY_NOTICES.md`.

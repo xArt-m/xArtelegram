@@ -1,0 +1,42 @@
+name: Build xArt Sh APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'TMessagesProj_AppShad/**'
+      - 'TMessagesProj/src/main/java/org/telegram/messenger/shad/**'
+      - 'TMessagesProj/src/main/java/org/telegram/messenger/utils/ShadTextUtils.java'
+      - 'TMessagesProj/src/test/java/org/telegram/messenger/shad/**'
+      - 'TMessagesProj/src/test/java/org/telegram/messenger/utils/ShadTextUtilsTest.java'
+      - '.github/workflows/build-xartsh.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK platform and build-tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Run tests and build standalone debug APK
+        working-directory: TMessagesProj_AppShad
+        run: ../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug --stacktrace
+      - name: Verify APK package and checksum
+        run: |
+          apk='TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk'
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | grep -E '^package:|^application-label:'
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xartsh-debug-apk
+          path: TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk
+          if-no-files-found: error

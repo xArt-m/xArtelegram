@@ -53,6 +53,7 @@ import androidx.core.graphics.ColorUtils;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.ringtone.RingtoneDataStore;
+import org.telegram.messenger.utils.ShadTextUtils;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
@@ -2020,7 +2021,7 @@ public class MessageObject {
         currentAccount = accountNum;
         localName = name;
         localUserName = userName;
-        messageText = formattedMessage;
+        messageText = ShadTextUtils.toLatinDigits(formattedMessage);
         messageOwner = message;
         localChannel = isChannel;
         localSupergroup = supergroup;
@@ -2110,6 +2111,7 @@ public class MessageObject {
 
         createMessageSendInfo();
         generateCaption();
+        messageText = ShadTextUtils.toLatinDigits(messageText);
         if (generateLayout) {
             TextPaint paint;
             if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) {
@@ -6359,6 +6361,7 @@ public class MessageObject {
         if (messageText == null) {
             messageText = "";
         }
+        messageText = ShadTextUtils.toLatinDigits(messageText);
 
         isEmbedVideoCached = null;
         cachedStartsTimestamp = null;

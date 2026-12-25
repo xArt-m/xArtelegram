@@ -139,6 +139,9 @@ jobs:
             echo "::error title=Java preflight failed::$summary"
           fi
           exit "$result"
+      - name: Run Java source unit tests
+        run: |
+          bash ./gradlew --no-daemon --max-workers=2 --console=plain :TMessagesProj:testDebugUnitTest --stacktrace
       - name: Recheck disk headroom before native build
         run: |
           df -h /

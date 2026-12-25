@@ -1,0 +1,91 @@
+apply plugin: 'com.android.application'
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    // Compile the small Shad client surface directly rather than packaging Telegram's app library
+    // and native stack into the standalone xArt Sh APK.
+    implementation 'com.google.code.gson:gson:2.11.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+android {
+    namespace 'com.xart.sh.manager'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'com.xart.sh.manager'
+        minSdk 23
+        targetSdk 36
+        versionCode 105
+        versionName '1.05'
+        multiDexEnabled true
+        vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+    }
+
+    sourceSets {
+        main {
+            java {
+                // Reuse only the isolated Shad adapter and its text helper; do not compile the
+                // rest of Telegram's app sources into xArt Sh.
+                srcDir '../TMessagesProj/src/main/java'
+                include 'com/xart/sh/manager/*.java'
+                include 'org/telegram/messenger/shad/*.java'
+                include 'org/telegram/messenger/utils/ShadTextUtils.java'
+            }
+        }
+        test {
+            java {
+                // Run the protocol-independent Shad test suite in this standalone app build too.
+                srcDir '../TMessagesProj/src/test/java'
+                include 'org/telegram/messenger/shad/*Test.java'
+                include 'org/telegram/messenger/utils/ShadTextUtilsTest.java'
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            minifyEnabled false
+            shrinkResources false
+        }
+        release {
+            debuggable false
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.each { output ->
+            output.outputFileName.set("xArtSh-${variant.name}.apk")
+        }
+    }
+}
