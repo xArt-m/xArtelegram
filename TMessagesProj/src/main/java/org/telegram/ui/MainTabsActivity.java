@@ -1073,7 +1073,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
         } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
-            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"),ium"), or the user's Calls tab
+            checkOptionalTabs(); // news_feed changed (or Premium), or the user's Calls tab
         }
     }
 
@@ -1448,8 +1448,5 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         super.addThemeColorKeys(keys);
         keys.add(Theme.key_dialogBackground);
         keys.add(Theme.key_windowBackgroundWhite);
-    }
-}
-windowBackgroundWhite);
     }
 }
