@@ -172,6 +172,17 @@ public final class ShadUiBridge {
      * first Shad account. This only satisfies UI gates; it never talks to
      * Telegram servers and carries no Telegram credentials.
      */
+    /** True when at least one Shad account is registered. */
+    public static boolean hasAccounts() {
+        try {
+            List<ShadModels.ShadAccount> accounts = ShadAccountRegistry.getInstance().getAccounts();
+            return accounts != null && !accounts.isEmpty();
+        } catch (Throwable t) {
+            FileLog.e("xart shad bridge hasAccounts failed", t);
+            return false;
+        }
+    }
+
     public static void ensureActivated() {
         try {
             List<ShadModels.ShadAccount> accounts = ShadAccountRegistry.getInstance().getAccounts();

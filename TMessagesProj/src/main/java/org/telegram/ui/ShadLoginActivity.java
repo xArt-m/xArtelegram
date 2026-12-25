@@ -12,6 +12,7 @@
 package org.telegram.ui;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
@@ -41,6 +42,9 @@ import java.util.concurrent.Executors;
 
 /** Adds a real Shad account (no Telegram authentication involved). */
 public class ShadLoginActivity extends Activity {
+
+    /** Set when launched by LaunchActivity as the first-run gate. */
+    public static final String EXTRA_FROM_LAUNCHER = "shad_from_launcher";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -209,10 +213,10 @@ public class ShadLoginActivity extends Activity {
             try {
                 if (client == null) {
                     client = new ShadApiClient();
-                    phoneE164 = e164;
-                    client.setPhoneNumber(e164);
                     client.newLoginPublicKey();
                 }
+                phoneE164 = e164;
+                client.setPhoneNumber(e164);
                 JSONObject data = client.sendCode(e164, passKeyFinal);
                 String status = data.optString("status", "");
                 if ("SendPassKey".equals(status)) {
@@ -286,6 +290,14 @@ public class ShadLoginActivity extends Activity {
                     setBusy(false);
                     Toast.makeText(ShadLoginActivity.this,
                             R.string.ShadLoginSuccess, Toast.LENGTH_LONG).show();
+                    if (getIntent() != null
+                            && getIntent().getBooleanExtra(EXTRA_FROM_LAUNCHER, false)) {
+                        // First-run login: enter the app shell now that the
+                        // bridge has activated the synthetic slot-0 user.
+                        Intent intent = new Intent(ShadLoginActivity.this, LaunchActivity.class);
+                        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        startActivity(intent);
+                    }
                     finish();
                 });
             } catch (Exception e) {

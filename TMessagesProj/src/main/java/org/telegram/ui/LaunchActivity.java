@@ -420,6 +420,19 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
         currentAccount = UserConfig.selectedAccount;
         org.telegram.messenger.shad.ShadUiBridge.ensureReady(getApplicationContext());
+        // xArt Sh first-run gate: with no Shad account and no activated
+        // Telegram session, open the real Shad login instead of the
+        // Telegram Intro/Login flow (which would wait on MTProto/proxy
+        // connections this product must not depend on).
+        if (!UserConfig.getInstance(currentAccount).isClientActivated()
+                && !org.telegram.messenger.shad.ShadUiBridge.hasAccounts()) {
+            super.onCreate(savedInstanceState);
+            Intent shadLoginIntent = new Intent(this, ShadLoginActivity.class);
+            shadLoginIntent.putExtra(ShadLoginActivity.EXTRA_FROM_LAUNCHER, true);
+            startActivity(shadLoginIntent);
+            finish();
+            return;
+        }
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }

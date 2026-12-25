@@ -67,7 +67,7 @@ round-trip): `decodeAuth("abcdefghijklmnopqrstuvwxyzabcdef") =
 | Unified inbox (UI) | — (local merge of all accounts) | — | — | `ShadUiBridge` seeds synthetic TLRPC dialogs/messages into Telegram storage/cache; `DialogsActivity` shows one merged list sorted by latest activity, opening/replying routes to the owning account | — | No |
 | Archive 1 / Archive 2 (local) | — (local metadata only) | — | — | `UnifiedInboxController` + DialogsActivity preview/action-mode items + folder-2 screen; never deletes server conversations | — | No |
 | Phone normalization + templates (UI) | — | — | — | Display text normalized (Persian/Arabic digits, pattern-validated; server/original text preserved in Shad DB); message menu copy + phone templates (preview in composer before send); composer long-press general templates; CRUD/duplicate/reorder/enable in `ShadQuickUi` | — | No |
-| Account manager (UI) | — | — | — | `ShadLoginActivity` accounts section: add (real login), reconnect/sync, remove (session + local data + synthetic dialogs purged); dynamic registry, no account cap in the Shad layer | — | No |
+| Account manager (UI) | — | — | — | `ShadLoginActivity` accounts section: add (real login), reconnect/sync, remove (session + local data + synthetic dialogs purged); dynamic registry, no account cap in the Shad layer. First run: `LaunchActivity` routes to `ShadLoginActivity` when no Shad account exists and no Telegram session is activated (never to the Telegram Intro/Login/proxy flow); after first-run login it relaunches into the app shell | — | No |
 
 ## Explicitly unsupported (removed from the product surface)
 
