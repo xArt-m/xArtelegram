@@ -11,6 +11,7 @@
  *   getMessages       {object_guid, sort:"FromMax", limit, max_id?} -> {messages: [...]}
  *   getUserInfo       {user_guid?} -> {user: {...}}
  *   seenChats         {seen_list: {object_guid: last_message_id}}
+ *   actionOnMessageReaction {object_guid, message_id, reaction_id, action:Add|Remove}
  *   searchGlobalObjects {search_text} -> {objects: [...]}   (documented, untested)
  *
  * Every operation executes on the account passed in — a reply is never sent
@@ -145,6 +146,25 @@ public final class ShadMessaging {
         }
         JSONObject resp = ShadClient.request(ShadConfig.Method.EDIT_MESSAGE, input, account.session);
         return parseSent(resp);
+    }
+
+    /**
+     * Add/remove a reaction (actionOnMessageReaction; schema verified in the
+     * MAXRubika client: {object_guid, message_id, reaction_id, action}).
+     * reaction_id is the emoji string for text reactions.
+     */
+    public static void react(@NonNull ShadAccount account, @NonNull String chatGuid, @NonNull String messageId,
+                             @NonNull String reactionId, boolean add) throws ShadConfig.ShadException {
+        JSONObject input = new JSONObject();
+        try {
+            input.put("object_guid", chatGuid);
+            input.put("message_id", messageId);
+            input.put("reaction_id", reactionId);
+            input.put("action", add ? "Add" : "Remove");
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad params", null);
+        }
+        ShadClient.request(ShadConfig.Method.ACTION_ON_MESSAGE_REACTION, input, account.session);
     }
 
     /** Mark a chat as seen up to the given message (seenChats). */

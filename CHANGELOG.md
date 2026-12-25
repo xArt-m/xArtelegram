@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0 (202)
+- **signIn root-cause fix:** `public_key` is now `transformV6(base64(PEM public key))`
+  exactly like both maintained Shad reference clients. xA Sh ≤2.0.1 sent
+  base64(DER), which the server rejected with INVALID INPUT at signIn even though
+  sendCode worked. Fresh RSA keypair per handshake (no stale stored keys).
+- Auth decryption probes (OAEP-SHA-1 primary; transform/OAEP-SHA-256/cleartext
+  candidates, token-validated); failure = typed PROTOCOL_MISMATCH, never fake login.
+- Typed error kinds end-to-end: INVALID_INPUT / CODE_IS_INVALID / CODE_EXPIRED /
+  INVALID_PASSKEY / PROTOCOL_MISMATCH with distinct localized messages (en/fa).
+- Real stock-UI operations on the owning Shad account: edit (text), delete
+  (Global/Local), forward (same-account), reactions Add/Remove
+  (actionOnMessageReaction), reply, seenChats read receipts, typing indicators.
+  Pin/unpin stays unsupported (no Shad RPC in references) and fails honestly.
+- MTProto guard: shell account 0 issues no MTProto requests once a Shad account
+  exists; Shad transport stays independent direct HTTPS (no Telegram proxy).
+- Old-server audit: only real Shad hosts remain (iranlms.ir messenger/DC-discovery,
+  server-provided file hosts). No Rubika/third-party hosting endpoints.
+
 ## 2.0.1 (201)
 - signIn INVALID INPUT root cause addressed: RSA keypair is now 2048-bit like the
   maintained Shad clients (server rejects 1024-bit keys at signIn validation).

@@ -1,4 +1,4 @@
-# xA Sh 2.0.0 — Shad API documentation & capability matrix
+# xA Sh 2.1.0 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -47,10 +47,14 @@ authorized account. Status classes:
 |---|---|
 | Wire crypto (transformV6, key derivation, AES-CBC, RSA sign/OAEP) | VERIFIED (docs-level, 2 impls byte-identical) |
 | Host failover (60/145/40/23/57) | DOCUMENTED-BUT-UNTESTED |
-| Login: sendCode → signIn → registerDevice | DOCUMENTED-BUT-UNTESTED (needs live account) |
+| Login: sendCode → signIn → registerDevice | DOCUMENTED-BUT-UNTESTED (needs live account); 2.1.0 fixed the `public_key` encoding root cause (see 2.1.0 section below) |
 | Two-step passcode at login (`pass_key` on sendCode) | UNKNOWN — no reference implements OTP+password login; implemented as documented restart-with-pass_key flow, then a fresh code. Post-login RPCs exist: `setupTwoStepVerification`, `turnOffTwoStep`, `checkTwoStepPasscode` (documented, untested) |
 | sendMessage (text, reply_to_message_id, file_inline) | DOCUMENTED-BUT-UNTESTED |
-| forwardMessages, editMessage, deleteMessages (Global/Local), seenChats, sendChatActivity | DOCUMENTED-BUT-UNTESTED |
+| forwardMessages, editMessage (text), deleteMessages (Global/Local), seenChats, sendChatActivity | IMPLEMENTED in 2.1.0 — wired into the stock Telegram UI operations with owning-account routing; DOCUMENTED-BUT-UNTESTED live |
+| Reactions: `actionOnMessageReaction` Add/Remove (text emoji) | IMPLEMENTED in 2.1.0 (schema from maintained Shad client); DOCUMENTED-BUT-UNTESTED live. Custom-emoji/sticker reactions: UNSUPPORTED (no documented Shad equivalent), skipped honestly |
+| Pin / unpin | UNSUPPORTED — no pin RPC exists in the inspected Shad references; stock pin actions fail honestly (never fake success) |
+| MTProto on shell account 0 | BLOCKED since 2.1.0 once a Shad account exists: `ConnectionsManager.sendRequestInternal` completes immediately with a typed `SHAD_SHELL_NO_MTPROTO` error and performs no network I/O. Shad transport is independent direct HTTPS and never uses Telegram proxy settings |
+| Reply | IMPLEMENTED (reply_to_message_id on owning account) — DOCUMENTED-BUT-UNTESTED live |
 | getChats / getMessages (sort=FromMax) / getUserInfo / updateProfile / searchGlobalObjects | DOCUMENTED-BUT-UNTESTED |
 | Media upload: requestSendFile → 128 KiB chunks to UploadFile.ashx (auth/file-id/access-hash-send/chunk-size/part-number/total-part) → access_hash_rec | DOCUMENTED-BUT-UNTESTED |
 | Media download: GET GetFile.ashx with auth/file-id/access-hash-rec/start-index/last-index | DOCUMENTED-BUT-UNTESTED (one reference uses InternFile.ashx variant) |
@@ -125,3 +129,53 @@ Still DOCUMENTED-BUT-UNTESTED on a live account from the build environment
 (no outbound route to iranlms.ir and no test account in the sandbox). The
 device-side error dialogs now surface the raw server status, so any remaining
 mismatch is diagnosable from the reported text alone.
+
+
+## 2.1.0 — signIn root-cause fix, real operations, old-server/MTProto audit
+
+**signIn root cause (device-confirmed symptom: sendCode OK, signIn = INVALID INPUT):**
+the server validates `public_key` at signIn. Both maintained reference clients
+(shadism `create_rsa_keys()`, MAXRubika `Cipher.create_keys()`) send
+`transformV6(base64(PEM text of the SubjectPublicKeyInfo public key))` — they
+base64-encode the PEM *text* (`-----BEGIN PUBLIC KEY-----...`). xA Sh ≤2.0.1 sent
+`transformV6(base64(DER bytes))`, which the server rejects at signIn validation,
+while sendCode (which does not involve the RSA key) succeeded. Fixed exactly:
+`ShadWireCrypto.generateRsaKeys()` now PEM-encodes first. RSA size stays 2048
+(MAXRubika; shadism uses 1024 — server acceptance of the size is device-unconfirmed
+in both references, encoding is now identical in both). A fresh keypair is also
+generated for every handshake now, so stale pre-2.1.0 stored keys can never be reused.
+
+**Auth-decrypt robustness:** RSA-OAEP-SHA-1 primary (as references); documented
+probe candidates afterwards (transformV6(auth), OAEP-SHA-256, cleartext 32-char),
+accepted only if the plaintext looks like a Shad auth token. Exhaustion raises a
+typed `PROTOCOL_MISMATCH` — never a fake login.
+
+**Typed login errors (no masking):** `INVALID_INPUT`, `CODE_IS_INVALID`,
+`CODE_EXPIRED`, `INVALID_PASSKEY`, `PASSWORD_REQUIRED`, `RATE_LIMIT`, `NETWORK`,
+`SERVER`, `AUTH_EXPIRED`, `PROTOCOL_MISMATCH` are distinct end-to-end (enum →
+`kindForStatus` → LoginActivity message). Sensitive values are never logged.
+
+**Real operations wired into the stock UI (owning-account routing, no fake success):**
+edit (text-only Shad schema; media-replacement edit is refused with a toast),
+delete (Global/Local; local mirror only after server confirm), forward (same-account
+only; cross-account skipped with toast), reactions Add/Remove, reply,
+seenChats on seed/open/receive/send, sendChatActivity typing (throttled).
+Pin/unpin: UNSUPPORTED (no Shad RPC in references) — see matrix.
+
+**Old-hosting-server audit (2.1.0):** global source search finds only real Shad
+infrastructure: `shadmessenger{60,145,40,23,57,2}.iranlms.ir` (built-in failover
+hosts from references), `https://shgetdcmess.iranlms.ir/` (DC discovery),
+server-provided upload/download hosts (`RequestSendFile` response /
+`shadmessenger<dc_id>.iranlms.ir/GetFile.ashx`), and `web.shad.ir` as HTTP
+Origin/Referer headers only (never a request target). No Rubika endpoints, no
+third-party hosting/proxy dependency anywhere in the Shad layer.
+
+**MTProto independence:** after the first Shad account is added, the shell
+account issues zero MTProto requests (guard in ConnectionsManager); previously
+the native engine init is untouched. Shad connectivity (HTTPS + DC discovery)
+never consults Telegram proxy settings.
+
+Still DOCUMENTED-BUT-UNTESTED live from the build environment (no route to
+iranlms.ir, no test account): the 2.1.0 device test must confirm login + the
+newly wired operations. Nothing above is marked VERIFIED beyond reference-level
+cross-checking.

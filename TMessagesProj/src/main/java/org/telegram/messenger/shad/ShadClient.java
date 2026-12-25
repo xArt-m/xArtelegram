@@ -522,8 +522,20 @@ public final class ShadClient {
     @NonNull
     public static ShadConfig.FailureKind kindForStatus(@NonNull String status) {
         String s = status.toUpperCase();
-        if (s.contains("INVALID_INPUT") || s.contains("INVALID_INPUT".toLowerCase())) {
-            return ShadConfig.FailureKind.PROTOCOL;
+        if (s.contains("CODEISEXPIRED") || s.contains("CODE_EXPIRED")) {
+            return ShadConfig.FailureKind.CODE_EXPIRED;
+        }
+        if (s.contains("CODEISINVALID") || s.contains("CODE_IS_INVALID")) {
+            return ShadConfig.FailureKind.CODE_IS_INVALID;
+        }
+        if (s.contains("SENDPASSKEY") || s.contains("SENDPASSWORD") || s.contains("PASSWORD_REQUIRED")) {
+            return ShadConfig.FailureKind.PASSWORD_REQUIRED;
+        }
+        if (s.contains("INVALIDPASSKEY") || s.contains("INVALID_PASSKEY") || s.contains("INVALIDPASSWORD")) {
+            return ShadConfig.FailureKind.INVALID_PASSKEY;
+        }
+        if (s.contains("INVALID_INPUT")) {
+            return ShadConfig.FailureKind.INVALID_INPUT;
         }
         if (s.contains("INVALID_AUTH") || s.contains("AUTH") || s.contains("UNAUTHORIZED") || s.contains("TOKEN")) {
             return ShadConfig.FailureKind.AUTH_EXPIRED;

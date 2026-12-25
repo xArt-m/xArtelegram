@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="XArtShadInvalidInput">سرور شاد این درخواست را رد کرد. لطفاً شماره تلفن را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="XArtShadInvalidInput">سرور شاد داده‌های واردشده را رد کرد. لطفاً شماره تلفن و کد را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="XArtShadNetworkError">اتصال به سرورهای شاد برقرار نشد. اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید؛ برنامه به‌صورت خودکار سرور شاد دیگری را امتحان می‌کند.</string>
     <string name="XArtShadServerError">خطای سرور شاد. لطفاً کمی بعد دوباره تلاش کنید.</string>
     <string name="XArtShadInvalidPasskey">رمز دومرحله‌ای اشتباه است. لطفاً دوباره تلاش کنید.</string>
+    <string name="XArtShadInvalidCode">کد واردشده نادرست است. لطفاً پیامک را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="XArtShadProtocolError">پاسخ سرور شاد قابل بررسی نبود (عدم تطابق پروتکل). ورود شما کامل نشد. لطفاً بعداً دوباره تلاش کنید.</string>
 </resources>

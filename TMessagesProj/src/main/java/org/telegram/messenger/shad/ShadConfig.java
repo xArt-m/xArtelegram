@@ -22,7 +22,7 @@ public final class ShadConfig {
     public static final int API_VERSION = 6;
 
     /** Application version reported in diagnostics (not the wire client meta). */
-    public static final String APP_VERSION = "1.05";
+    public static final String APP_VERSION = "2.1.0";
 
     /**
      * Client meta profile sent inside every encrypted payload. Both inspected
@@ -87,6 +87,7 @@ public final class ShadConfig {
         public static final String FORWARD_MESSAGES = "forwardMessages";
         public static final String SEEN_CHATS = "seenChats";
         public static final String SEND_CHAT_ACTIVITY = "sendChatActivity";
+        public static final String ACTION_ON_MESSAGE_REACTION = "actionOnMessageReaction";
         public static final String REQUEST_SEND_FILE = "requestSendFile";
         public static final String GET_AVATARS = "getAvatars";
         public static final String GET_CONTACTS = "getContacts";
@@ -107,6 +108,11 @@ public final class ShadConfig {
         RATE_LIMIT,
         PROTOCOL,
         PASSWORD_REQUIRED,
+        INVALID_INPUT,
+        CODE_IS_INVALID,
+        CODE_EXPIRED,
+        INVALID_PASSKEY,
+        PROTOCOL_MISMATCH,
         UNKNOWN
     }
 

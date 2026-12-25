@@ -77,15 +77,17 @@ public final class ShadAuth {
         if (TextUtils.isEmpty(session.messengerHost)) {
             session.messengerHost = ShadConfig.DEFAULT_HOSTS[0];
         }
-        if (TextUtils.isEmpty(session.privateKey) || TextUtils.isEmpty(session.publicKey)) {
-            try {
-                String[] keys = ShadWireCrypto.generateRsaKeys();
-                session.publicKey = keys[0];
-                session.privateKey = keys[1];
-            } catch (Exception e) {
-                throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                        "RSA key generation failed: " + e.getMessage(), null);
-            }
+        // Always generate a FRESH keypair for every handshake (as the
+        // reference clients do). Reusing a stored pair would resurrect the
+        // pre-2.1.0 DER-encoded public key held by older sessions and the
+        // server would again reject signIn with INVALID INPUT.
+        try {
+            String[] keys = ShadWireCrypto.generateRsaKeys();
+            session.publicKey = keys[0];
+            session.privateKey = keys[1];
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
+                    "RSA key generation failed: " + e.getMessage(), null);
         }
     }
 
@@ -285,14 +287,23 @@ public final class ShadAuth {
             return session; // unauthenticated: passcode step required
         }
         if ("CodeIsInvalid".equals(appStatus)) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "invalid code", "CodeIsInvalid");
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.CODE_IS_INVALID, "invalid code", "CodeIsInvalid");
         }
         if ("CodeIsExpired".equals(appStatus)) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "code expired", "CodeIsExpired");
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.CODE_EXPIRED, "code expired", "CodeIsExpired");
         }
         String authRaw = extractAuth(resp);
         if (TextUtils.isEmpty(authRaw)) {
-            return session; // no auth returned (e.g. two-step required)
+            // No auth token and no recognised two-step status above: the
+            // server response does not match the documented signIn contract.
+            // Never report a fake success — surface a protocol mismatch.
+            // (Any other passcode-related status still routes to the
+            // passcode step, as before.)
+            if (appStatus.toUpperCase().contains("PASS")) {
+                return session; // unauthenticated: passcode step required
+            }
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL_MISMATCH,
+                    "signIn returned no auth token (status: " + appStatus + ")", appStatus);
         }
         finalizeLogin(context, session, authRaw, extractUserGuid(resp));
         return session;
@@ -301,16 +312,10 @@ public final class ShadAuth {
     private static void finalizeLogin(@NonNull Context context, @NonNull ShadSession session,
                                       @NonNull String authRaw, @Nullable String userGuid)
             throws ShadConfig.ShadException {
-        String decryptedAuth;
-        try {
-            decryptedAuth = ShadWireCrypto.decryptRsaOaep(session.privateKey, authRaw);
-        } catch (Exception e) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                    "auth decryption failed: " + e.getMessage(), null);
-        }
-        if (decryptedAuth.length() < 32) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                    "auth token returned by server is too short", null);
+        String decryptedAuth = tryDecryptAuth(session.privateKey, authRaw);
+        if (decryptedAuth == null) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL_MISMATCH,
+                    "auth decryption failed (RSA-OAEP variants exhausted)", null);
         }
         session.auth = decryptedAuth;
         session.decodeAuth = ShadWireCrypto.transformV6(decryptedAuth);
@@ -337,6 +342,60 @@ public final class ShadAuth {
     }
 
     /**
+     * Decrypt the signIn auth token. Primary: RSA-OAEP(SHA-1/MGF1-SHA-1) as
+     * in the reference clients. Probe candidates (tried only when the primary
+     * fails padding or yields an implausible token): transformV6(auth) first
+     * (wire-transformed ciphertext), OAEP-SHA-256, and finally a cleartext
+     * 32-char token. A candidate is accepted only if it looks like a Shad
+     * auth token (length >= 32, token charset); wrong-OAEP decryptions fail
+     * padding with overwhelming probability, so nothing is guessed silently.
+     */
+    @Nullable
+    private static String tryDecryptAuth(@Nullable String privateKeyPem, @NonNull String authRaw) {
+        if (TextUtils.isEmpty(privateKeyPem)) {
+            return null;
+        }
+        String[] candidates = new String[]{authRaw, ShadWireCrypto.transformV6(authRaw)};
+        for (String cand : candidates) {
+            try {
+                String plain = ShadWireCrypto.decryptRsaOaep(privateKeyPem, cand);
+                if (isPlausibleAuth(plain)) {
+                    return plain;
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        for (String cand : candidates) {
+            try {
+                String plain = ShadWireCrypto.decryptRsaOaepSha256(privateKeyPem, cand);
+                if (isPlausibleAuth(plain)) {
+                    return plain;
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        if (authRaw.length() == 32 && isPlausibleAuth(authRaw)) {
+            return authRaw; // cleartext token (no RSA layer) — last resort
+        }
+        return null;
+    }
+
+    private static boolean isPlausibleAuth(@Nullable String s) {
+        if (s == null || s.length() < 32) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_' || c == '=' || c == '+' || c == '/';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Two-step passcode handling via the documented pass_key flow: restart the
      * handshake with sendCode{pass_key=password}. The server then expects a
      * fresh code, so the returned session is NOT authenticated yet and carries
@@ -351,7 +410,7 @@ public final class ShadAuth {
         }
         SendCodeResult result = requestCodeEx(context, session, session.phoneNumber, password);
         if (result.passKeyRequired) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "invalid passcode", "InvalidPassKey");
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.INVALID_PASSKEY, "invalid passcode", "InvalidPassKey");
         }
         session.auth = "";
         session.decodeAuth = "";

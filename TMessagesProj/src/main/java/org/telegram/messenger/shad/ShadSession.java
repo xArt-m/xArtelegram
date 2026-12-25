@@ -31,7 +31,7 @@ public final class ShadSession {
     public String auth;               // decrypted auth token (32 chars)
     public String decodeAuth;         // transformV6(auth), sent on the wire
     public String privateKey;         // RSA private key, PKCS#8 PEM
-    public String publicKey;          // transformV6(base64(X.509 SubjectPublicKeyInfo))
+    public String publicKey;          // transformV6(base64(PEM SubjectPublicKeyInfo text)) — see ShadWireCrypto
     public String tmpSession;         // 32-char handshake session id (login only)
     public String keyHex;             // current AES key (hex); derived from tmp_session, then from auth
     public String ivHex;              // current IV (hex); empty = 16 zero bytes

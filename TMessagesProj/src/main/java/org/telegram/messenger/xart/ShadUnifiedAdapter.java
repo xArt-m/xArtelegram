@@ -48,6 +48,7 @@ import org.telegram.messenger.shad.ShadMessaging;
 import org.telegram.messenger.shad.ShadModels;
 import org.telegram.messenger.shad.ShadUpdates;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -92,6 +93,12 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
     private final Set<String> seededAccounts = new HashSet<>();
     private boolean listenerRegistered;
     private boolean shellSelfSet;
+
+    // Locally tracked reaction emojis per message (convKey|synthMsgId -> set),
+    // used to diff stock-UI reaction toggles into real Shad Add/Remove calls.
+    // Reactions made from other devices are UNKNOWN until reported by the server.
+    private final Map<String, Set<String>> localReactions = new HashMap<>();
+    private final Map<String, Long> lastTypingSentMs = new HashMap<>();
 
     public static synchronized ShadUnifiedAdapter getInstance(@NonNull Context context) {
         if (instance == null) {
@@ -530,6 +537,12 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         if (!tlMessages.isEmpty()) {
             MessagesStorage.getInstance(SHELL_ACCOUNT)
                     .putMessages(tlMessages, false, true, false, 0, 0, 0);
+            if (top != null) {
+                try {
+                    ShadMessaging.markAsRead(account, chat.chatGuid, top.messageId);
+                } catch (Exception ignore) {
+                }
+            }
         }
 
         TLRPC.TL_dialog dialog = new TLRPC.TL_dialog();
@@ -619,6 +632,13 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                 }
                 MessagesStorage.getInstance(SHELL_ACCOUNT)
                         .putMessages(tlMessages, false, true, false, 0, 0, 0);
+                try {
+                    ShadModels.ShadMessage lastMsg = e.getValue().get(e.getValue().size() - 1);
+                    if (!lastMsg.outgoing && !TextUtils.isEmpty(lastMsg.messageId)) {
+                        ShadMessaging.markAsRead(account, e.getKey(), lastMsg.messageId);
+                    }
+                } catch (Exception ignore) {
+                }
                 final long did = dialogId;
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
@@ -725,6 +745,301 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                 FileLog.e(e);
             }
         }, "shad-send").start();
+    }
+
+    /**
+     * Edit a synthetic Shad message on the OWNING account via the real Shad
+     * editMessage RPC ({object_guid, message_id, text}). Media replacement
+     * is not part of the documented Shad edit schema and is rejected by the
+     * SendMessagesHelper intercept before reaching this method.
+     */
+    public void handleEdit(@NonNull MessageObject messageObject, @Nullable java.util.HashMap<String, String> params) {
+        final long dialogId = messageObject.getDialogId();
+        final ShadAccount account = accountForDialog(dialogId);
+        final String guid = guidForDialog(dialogId);
+        final String shadId = shadMsgIdForSynth(dialogId, messageObject.getId());
+        String newText = messageObject.editingMessage;
+        if (newText == null && params != null) {
+            newText = params.get("message");
+        }
+        final String text = newText;
+        if (account == null || guid == null || shadId == null || text == null) {
+            toast("Shad edit failed: unknown message");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                ShadMessaging.editMessage(account, guid, shadId, text);
+            } catch (Exception e) {
+                FileLog.e(e);
+                final String m = "Shad edit failed: " + e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> toast(m));
+                return;
+            }
+            try {
+                TLRPC.Message owner = messageObject.messageOwner;
+                if (owner != null) {
+                    owner.message = text;
+                    owner.edit_date = (int) (System.currentTimeMillis() / 1000);
+                    owner.flags |= 32768;
+                    ArrayList<TLRPC.Message> list = new ArrayList<>();
+                    list.add(owner);
+                    MessagesStorage.getInstance(SHELL_ACCOUNT).putMessages(list, false, true, false, 0, 0, 0);
+                    ArrayList<MessageObject> objs = new ArrayList<>();
+                    objs.add(messageObject);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            MessagesController.getInstance(SHELL_ACCOUNT).updateInterfaceWithMessages(dialogId, objs, 0);
+                        } catch (Exception ex) {
+                            FileLog.e(ex);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }, "shad-edit").start();
+    }
+
+    /**
+     * Delete synthetic Shad messages on the OWNING account via the real Shad
+     * deleteMessages RPC, then mirror the removal locally exactly like the
+     * stock flow (storage flags + updateDialogsWithDeletedMessages +
+     * messagesDeleted). Local removal happens only for server-confirmed ids.
+     */
+    public void handleDelete(long dialogId, @NonNull ArrayList<Integer> synthIds, boolean forAll) {
+        final ShadAccount account = accountForDialog(dialogId);
+        final String guid = guidForDialog(dialogId);
+        if (account == null || guid == null) {
+            toast("Shad delete failed: unknown conversation");
+            return;
+        }
+        final ArrayList<Integer> idsCopy = new ArrayList<>(synthIds);
+        new Thread(() -> {
+            ArrayList<Integer> deleted = new ArrayList<>();
+            for (Integer synthId : idsCopy) {
+                String shadId = shadMsgIdForSynth(dialogId, synthId);
+                if (shadId == null) {
+                    continue;
+                }
+                try {
+                    ShadMessaging.deleteMessage(account, guid, shadId, forAll);
+                    deleted.add(synthId);
+                } catch (Exception e) {
+                    FileLog.e(e);
+                    final String m = "Shad delete failed: " + e.getMessage();
+                    AndroidUtilities.runOnUIThread(() -> toast(m));
+                }
+            }
+            if (deleted.isEmpty()) {
+                return;
+            }
+            try {
+                MessagesStorage storage = MessagesStorage.getInstance(SHELL_ACCOUNT);
+                storage.markMessagesAsDeleted(dialogId, deleted, true, forAll, 0, 0);
+                storage.updateDialogsWithDeletedMessages(dialogId, 0, deleted, null);
+                final ArrayList<Integer> delCopy = deleted;
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        NotificationCenter.getInstance(SHELL_ACCOUNT).postNotificationName(
+                                NotificationCenter.messagesDeleted, delCopy, 0L, false, false, false, 0);
+                    } catch (Exception ex) {
+                        FileLog.e(ex);
+                    }
+                });
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }, "shad-delete").start();
+    }
+
+    /**
+     * Forward synthetic Shad messages to a target Shad dialog on the SAME
+     * owning account via the real Shad forwardMessages RPC. Cross-account
+     * forwards are skipped with an honest toast (the Shad RPC works within
+     * one account's session).
+     */
+    public void handleForward(@NonNull ArrayList<MessageObject> messages, long targetDialogId) {
+        final ShadAccount targetAccount = accountForDialog(targetDialogId);
+        final String targetGuid = guidForDialog(targetDialogId);
+        if (targetAccount == null || targetGuid == null) {
+            toast("Shad forward failed: unknown target conversation");
+            return;
+        }
+        final ArrayList<MessageObject> copy = new ArrayList<>(messages);
+        new Thread(() -> {
+            for (MessageObject mo : copy) {
+                try {
+                    long sourceDialogId = mo.getDialogId();
+                    ShadAccount sourceAccount = accountForDialog(sourceDialogId);
+                    String sourceGuid = guidForDialog(sourceDialogId);
+                    String shadId = shadMsgIdForSynth(sourceDialogId, mo.getId());
+                    if (sourceAccount == null || sourceGuid == null || shadId == null) {
+                        continue;
+                    }
+                    if (!sourceAccount.getId().equals(targetAccount.getId())) {
+                        AndroidUtilities.runOnUIThread(() -> toast("Shad forward skipped: source and target are different accounts"));
+                        continue;
+                    }
+                    ShadModels.ShadMessage sent = ShadMessaging.forward(targetAccount, sourceGuid, shadId, targetGuid);
+                    if (sent != null && !TextUtils.isEmpty(sent.messageId)) {
+                        sent.chatGuid = targetGuid;
+                        TLRPC.Message tl = toTlMessage(targetAccount, targetGuid, sent);
+                        ArrayList<TLRPC.Message> list = new ArrayList<>();
+                        list.add(tl);
+                        MessagesStorage.getInstance(SHELL_ACCOUNT).putMessages(list, false, true, false, 0, 0, 0);
+                        ArrayList<MessageObject> objs = new ArrayList<>();
+                        objs.add(new MessageObject(SHELL_ACCOUNT, tl, false, false));
+                        AndroidUtilities.runOnUIThread(() -> {
+                            try {
+                                MessagesController.getInstance(SHELL_ACCOUNT).updateInterfaceWithMessages(targetDialogId, objs, 0);
+                            } catch (Exception ex) {
+                                FileLog.e(ex);
+                            }
+                        });
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                    final String m = "Shad forward failed: " + e.getMessage();
+                    AndroidUtilities.runOnUIThread(() -> toast(m));
+                }
+            }
+        }, "shad-forward").start();
+    }
+
+    /**
+     * Apply a reaction toggle on a synthetic Shad message. The stock UI
+     * passes the NEW visible reaction set; diff it against the locally
+     * tracked set and issue real Shad actionOnMessageReaction Add/Remove
+     * calls. Text emoji reactions only — custom-emoji/sticker reactions
+     * have no documented Shad equivalent and are skipped honestly. The
+     * local set (and the on-screen reactions) update only after the server
+     * confirms, so no fake success state is shown.
+     */
+    public void handleReaction(@NonNull MessageObject messageObject,
+                               @Nullable ArrayList<ReactionsLayoutInBubble.VisibleReaction> visibleReactions) {
+        final long dialogId = messageObject.getDialogId();
+        final ShadAccount account = accountForDialog(dialogId);
+        final String guid = guidForDialog(dialogId);
+        final String shadId = shadMsgIdForSynth(dialogId, messageObject.getId());
+        if (account == null || guid == null || shadId == null) {
+            return;
+        }
+        final Set<String> newSet = new HashSet<>();
+        if (visibleReactions != null) {
+            for (ReactionsLayoutInBubble.VisibleReaction vr : visibleReactions) {
+                if (vr != null && vr.emojicon != null) {
+                    newSet.add(vr.emojicon);
+                }
+            }
+        }
+        final String key = convKey(account.getId(), guid) + "|" + messageObject.getId();
+        final Set<String> oldSet;
+        synchronized (this) {
+            Set<String> prev = localReactions.get(key);
+            oldSet = prev != null ? new HashSet<>(prev) : new HashSet<>();
+        }
+        if (oldSet.equals(newSet)) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                for (String emoji : newSet) {
+                    if (!oldSet.contains(emoji)) {
+                        ShadMessaging.react(account, guid, shadId, emoji, true);
+                    }
+                }
+                for (String emoji : oldSet) {
+                    if (!newSet.contains(emoji)) {
+                        ShadMessaging.react(account, guid, shadId, emoji, false);
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                final String m = "Shad reaction failed: " + e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> toast(m));
+                return;
+            }
+            synchronized (ShadUnifiedAdapter.this) {
+                localReactions.put(key, new HashSet<>(newSet));
+            }
+            try {
+                TLRPC.Message owner = messageObject.messageOwner;
+                if (owner != null) {
+                    TLRPC.TL_messageReactions reactions = new TLRPC.TL_messageReactions();
+                    reactions.flags = 4;
+                    reactions.can_see_list = true;
+                    for (String emoji : newSet) {
+                        TLRPC.TL_reactionCount rc = new TLRPC.TL_reactionCount();
+                        TLRPC.TL_reactionEmoji re = new TLRPC.TL_reactionEmoji();
+                        re.emoticon = emoji;
+                        rc.reaction = re;
+                        rc.count = 1;
+                        rc.flags = 1;
+                        rc.chosen = true;
+                        rc.chosen_order = 1;
+                        reactions.results.add(rc);
+                    }
+                    owner.reactions = reactions;
+                    owner.flags |= 8388608;
+                    ArrayList<TLRPC.Message> list = new ArrayList<>();
+                    list.add(owner);
+                    MessagesStorage.getInstance(SHELL_ACCOUNT).putMessages(list, false, true, false, 0, 0, 0);
+                    ArrayList<MessageObject> objs = new ArrayList<>();
+                    objs.add(messageObject);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            MessagesController.getInstance(SHELL_ACCOUNT).updateInterfaceWithMessages(dialogId, objs, 0);
+                        } catch (Exception ex) {
+                            FileLog.e(ex);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }, "shad-reaction").start();
+    }
+
+    /**
+     * Typing/activity indicator for a synthetic Shad dialog via the real
+     * sendChatActivity RPC, throttled to one server call per 3s per chat.
+     * Stock action mapping (MessagesController.sendTyping): 0=typing,
+     * 1=record audio, 3/4/5/9=uploading; Shad accepts Typing/Recording/
+     * Uploading. Other actions are not sent.
+     */
+    public void handleTyping(long dialogId, int action) {
+        final String activity;
+        if (action == 0) {
+            activity = "Typing";
+        } else if (action == 1) {
+            activity = "Recording";
+        } else if (action == 3 || action == 4 || action == 5 || action == 9) {
+            activity = "Uploading";
+        } else {
+            return;
+        }
+        final ShadAccount account = accountForDialog(dialogId);
+        final String guid = guidForDialog(dialogId);
+        if (account == null || guid == null) {
+            return;
+        }
+        final String key = account.getId() + "|" + guid;
+        synchronized (this) {
+            Long last = lastTypingSentMs.get(key);
+            long now = System.currentTimeMillis();
+            if (last != null && now - last < 3000) {
+                return;
+            }
+            lastTypingSentMs.put(key, now);
+        }
+        new Thread(() -> {
+            try {
+                ShadMessaging.sendChatActivity(account, guid, activity);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }, "shad-typing").start();
     }
 
     private void toast(@NonNull String msg) {

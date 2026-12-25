@@ -1712,20 +1712,39 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     }
 
     private String shadErrorText(org.telegram.messenger.shad.ShadConfig.ShadException err) {
+        if (err == null) {
+            return getString("ErrorOccurred", R.string.ErrorOccurred);
+        }
         String st = err.serverStatus != null ? err.serverStatus : "";
         String msg = err.getMessage() != null ? err.getMessage() : "";
         String all = (st + " " + msg).toUpperCase();
         if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK) {
             return getString("XArtShadNetworkError", R.string.XArtShadNetworkError);
         }
-        if (all.contains("INVALID_INPUT")) {
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_EXPIRED
+                || all.contains("CODEISEXPIRED") || all.contains("CODE_EXPIRED")) {
+            return getString("CodeExpired", R.string.CodeExpired);
+        }
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_IS_INVALID
+                || all.contains("CODEISINVALID") || all.contains("CODE_IS_INVALID")) {
+            return getString("XArtShadInvalidCode", R.string.XArtShadInvalidCode);
+        }
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.INVALID_PASSKEY
+                || all.contains("INVALID_PASSKEY") || all.contains("INVALID_PASSWORD")) {
+            return getString("XArtShadInvalidPasskey", R.string.XArtShadInvalidPasskey);
+        }
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.INVALID_INPUT
+                || all.contains("INVALID_INPUT")) {
             return getString("XArtShadInvalidInput", R.string.XArtShadInvalidInput);
         }
-        if (all.contains("INVALID_PASSKEY") || all.contains("INVALID_PASSWORD") || all.contains("PASSWORD")) {
-            return getString("XArtShadInvalidPasskey", R.string.XArtShadInvalidPasskey);
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+            return getString("FloodWait", R.string.FloodWait);
         }
         if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER) {
             return getString("XArtShadServerError", R.string.XArtShadServerError);
+        }
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL_MISMATCH) {
+            return getString("XArtShadProtocolError", R.string.XArtShadProtocolError);
         }
         return getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + msg;
     }
@@ -5393,7 +5412,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         nextPressed = false;
                         showDoneButton(false, true);
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
-                    } else if (err != null && "CodeIsExpired".equals(err.serverStatus)) {
+                    } else if (err != null && ("CodeIsExpired".equals(err.serverStatus)
+                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_EXPIRED)) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         for (int a = 0; a < codeFieldContainer.codeField.length; a++) {
@@ -5402,8 +5422,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         codeFieldContainer.isFocusSuppressed = false;
                         codeFieldContainer.codeField[0].requestFocus();
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
-                    } else if (err != null && err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL
-                            && !"INVALID_INPUT".equals(err.serverStatus)) {
+                    } else if (err != null && (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_IS_INVALID
+                            || (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL
+                            && !"INVALID_INPUT".equals(err.serverStatus)))) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         shakeWrongCode();

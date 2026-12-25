@@ -139,7 +139,16 @@ public final class ShadWireCrypto {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
         gen.initialize(2048, SECURE);
         KeyPair kp = gen.generateKeyPair();
-        String pubB64 = Base64.encodeToString(kp.getPublic().getEncoded(), Base64.NO_WRAP);
+        // CRITICAL (signIn root cause, fixed in 2.1.0): both maintained
+        // reference clients (shadism create_rsa_keys, MAXRubika
+        // Cipher.create_keys) send transformV6(base64(PEM text of the
+        // SubjectPublicKeyInfo public key)) — they base64-encode the PEM
+        // *text* ("-----BEGIN PUBLIC KEY-----..."), NOT the raw DER bytes.
+        // Sending base64(DER) made the server reject signIn with
+        // INVALID INPUT, while sendCode (which does not use the RSA key)
+        // succeeded. Reproduced exactly here.
+        String pubPem = pemEncode("PUBLIC KEY", kp.getPublic().getEncoded());
+        String pubB64 = Base64.encodeToString(pubPem.getBytes(StandardCharsets.US_ASCII), Base64.NO_WRAP);
         String pubEncoded = transformV6(pubB64);
         String privPem = pemEncode("PRIVATE KEY", kp.getPrivate().getEncoded());
         return new String[]{pubEncoded, privPem};
@@ -149,6 +158,21 @@ public final class ShadWireCrypto {
     public static String decryptRsaOaep(@NonNull String privateKeyPem, @NonNull String dataB64) throws Exception {
         PrivateKey key = parsePrivateKey(privateKeyPem);
         Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding");
+        cipher.init(Cipher.DECRYPT_MODE, key);
+        byte[] decrypted = cipher.doFinal(Base64.decode(dataB64, Base64.DEFAULT));
+        return new String(decrypted, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * OAEP decryption probe variant (SHA-256). Used only as a fallback
+     * candidate in ShadAuth.finalizeLogin for deployments that encrypt the
+     * signIn auth with OAEP-SHA-256 instead of the references' OAEP-SHA-1.
+     * Throws on unsupported runtimes — callers treat that as "no match".
+     */
+    @NonNull
+    public static String decryptRsaOaepSha256(@NonNull String privateKeyPem, @NonNull String dataB64) throws Exception {
+        PrivateKey key = parsePrivateKey(privateKeyPem);
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
         cipher.init(Cipher.DECRYPT_MODE, key);
         byte[] decrypted = cipher.doFinal(Base64.decode(dataB64, Base64.DEFAULT));
         return new String(decrypted, StandardCharsets.UTF_8);
