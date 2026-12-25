@@ -79,8 +79,8 @@ def syncShadTests = tasks.register('syncShadTestSources', Sync) {
     })
     into(shadTestsDir)
 }
-android.sourceSets.main.java.srcDir(shadSourcesDir)
-android.sourceSets.test.java.srcDir(shadTestsDir)
+android.sourceSets.main.java.srcDir(shadSourcesDir.get().asFile)
+android.sourceSets.test.java.srcDir(shadTestsDir.get().asFile)
 tasks.named('preBuild').configure {
     dependsOn(syncShadSources, syncShadTests)
 }
