@@ -148,6 +148,7 @@ public final class ShadSyncEngine {
         String accountId = runtime.account.localId;
 
         List<JSONObject> chats = runtime.client.getAllChats();
+        List<ShadModels.ShadConversation> changedConvs = new java.util.ArrayList<>();
         for (JSONObject chatJson : chats) {
             ShadModels.ShadConversation conv = parseConversation(accountId, chatJson);
             if (conv == null || conv.shadChatId == null || conv.shadChatId.isEmpty()) {
@@ -186,6 +187,8 @@ public final class ShadSyncEngine {
         db.setMeta("sync_cursor_" + accountId, String.valueOf(nowSeconds));
         registry.markSynced(accountId);
         registry.updateConnectionState(accountId, ShadModels.ConnectionState.CONNECTED);
+        // Push freshly synced data into the preserved Telegram UI layer.
+        ShadUiBridge.onAccountSynced(accountId, changedConvs);
         UnifiedInboxController.getInstance().notifyChanged();
     }
 

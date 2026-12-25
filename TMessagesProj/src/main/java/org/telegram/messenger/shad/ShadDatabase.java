@@ -523,7 +523,7 @@ public final class ShadDatabase extends SQLiteOpenHelper {
             args = new String[]{localAccountId, shadChatId};
         }
         Cursor c = db.query("messages", null, selection, args, null, null,
-                "CAST(shad_message_id AS INTEGER) DESC", String.valueOf(Math.max(1, limit)));
+                "local_int_id DESC", String.valueOf(Math.max(1, limit)));
         try {
             while (c.moveToNext()) {
                 ShadModels.ShadMessage msg = new ShadModels.ShadMessage();

@@ -131,7 +131,7 @@ jobs:
             result="$tee_result"
           fi
           if [ "$result" -ne 0 ]; then
-            error_lines="$(grep -E -i 'FAILURE:|What went wrong:|Execution failed for task|error:|Caused by:|No space left|OutOfMemoryError|Could not|cannot find symbol' "$log_file" 2>/dev/null | tail -n 25 | tr '\r\n' ' ' | tail -c 3000 || true)"
+            error_lines="$(grep -A3 -E 'error:' "$log_file" 2>/dev/null | head -n 240 | tr '\r\n' ' ' | tail -c 9000 || true)"
             tail_summary="$(tail -n 120 "$log_file" 2>/dev/null | tr '\r\n' ' ' | tail -c 2500 || true)"
             if [ -z "$error_lines$tail_summary" ]; then
               tail_summary="Java preflight exited with code $result; no log tail captured."

@@ -1483,7 +1483,10 @@ public final class ShadUiBridge {
             if (conv == null) {
                 conv = syntheticConversation(peer);
             }
-            pushMessages(conv, Collections.singletonList(msg), false);
+            final ShadModels.ShadConversation pushConv = conv;
+            final ShadModels.ShadMessage pushMsg = msg;
+            executor.execute(() -> pushMessages(pushConv,
+                    Collections.singletonList(pushMsg), false));
             seededMaxByConv.merge(peer.localAccountId + ":" + peer.shadGuid,
                     msg.localIntId, Math::max);
 
@@ -1523,7 +1526,7 @@ public final class ShadUiBridge {
                             new ShadModels.MessageKey(peer.localAccountId, peer.shadGuid,
                                     realId != null ? realId : placeholderId),
                             ShadModels.DeliveryState.SENT);
-                    pushFresh(peer);
+                    pushRowByShadId(peer, realId != null ? realId : placeholderId);
                 } catch (Exception e) {
                     FileLog.e("xart shad send failed", e);
                     markSendFailed(peer, placeholderId);
@@ -1554,7 +1557,7 @@ public final class ShadUiBridge {
         database.updateMessageDeliveryState(
                 new ShadModels.MessageKey(peer.localAccountId, peer.shadGuid, shadMessageId),
                 ShadModels.DeliveryState.FAILED);
-        pushFresh(peer.shadGuid == null ? null : peer);
+        pushRowByShadId(peer, shadMessageId);
     }
 
     private static void pushFresh(ShadDatabase.PeerRecord peer) {
@@ -1613,13 +1616,20 @@ public final class ShadUiBridge {
                 if (parsed == null || parsed.shadMessageId == null) {
                     continue;
                 }
-                database.insertMessageIfAbsent(parsed);
-                if (selfGuid != null && selfGuid.equals(parsed.senderGuid)
-                        && TextUtils.equals(parsed.text, text)) {
+                boolean matches = selfGuid != null && selfGuid.equals(parsed.senderGuid)
+                        && TextUtils.equals(parsed.text, text);
+                if (matches) {
+                    // Rename the optimistic placeholder instead of inserting a
+                    // duplicate row for the same server message.
                     database.updateShadMessageId(peer.localAccountId, peer.shadGuid,
                             placeholderId, parsed.shadMessageId);
+                    if (parsed.mediaJson != null) {
+                        database.setMessageMediaJson(peer.localAccountId, peer.shadGuid,
+                                parsed.shadMessageId, parsed.mediaJson);
+                    }
                     return;
                 }
+                database.insertMessageIfAbsent(parsed);
             }
         } catch (Exception e) {
             FileLog.e("xart shad reconcile failed", e);
@@ -1701,10 +1711,10 @@ public final class ShadUiBridge {
                     runtime.client.editMessage(peer.shadGuid, shadMessageId, newText);
                     database.updateMessageText(peer.localAccountId, peer.shadGuid,
                             shadMessageId, newText, true);
-                    pushFresh(peer);
+                    pushRowByShadId(peer, shadMessageId);
                 } catch (Exception e) {
                     FileLog.e("xart shad edit failed", e);
-                    pushFresh(peer);
+                    pushRowByShadId(peer, shadMessageId);
                 }
             });
             return true;
@@ -1803,11 +1813,11 @@ public final class ShadUiBridge {
                     newOwn.removeAll(toRemove);
                     saveOwnReactions(dbMsg, newOwn);
                     mergeOwnReactionsIntoDb(dbMsg, toAdd, toRemove);
-                    pushFresh(peer);
+                    pushRowByShadId(peer, shadMessageId);
                     runCallback(callback);
                 } else {
                     // No server confirmation: revert the optimistic UI toggle.
-                    pushFresh(peer);
+                    pushRowByShadId(peer, shadMessageId);
                 }
             });
             return true;
@@ -1944,6 +1954,7 @@ public final class ShadUiBridge {
                 markForwardPlaceholdersFailed(target, placeholderIds);
                 return true;
             }
+            final ShadModels.ShadConversation targetConvFinal = targetConv;
             executor.execute(() -> {
                 try {
                     for (Map.Entry<String, List<ShadModels.ShadMessage>> entry : bySource.entrySet()) {
@@ -1965,7 +1976,7 @@ public final class ShadUiBridge {
                         }
                     }
                     fetchAndReconcileTarget(runtime, target, placeholderIds);
-                    pushFresh(target);
+                    seedConversation(targetConvFinal, true);
                 } catch (Exception e) {
                     FileLog.e("xart shad forward failed", e);
                     markForwardPlaceholdersFailed(target, placeholderIds);
@@ -2138,7 +2149,7 @@ public final class ShadUiBridge {
                     ArrayList<Integer> ids = new ArrayList<>();
                     ids.add(id);
                     storage().updatePinnedMessages(dialogId, ids, !unpin, -1, 0, false, null);
-                    pushFresh(peer);
+                    pushRowByShadId(peer, shadMessageId);
                 } catch (Exception e) {
                     FileLog.e("xart shad pin failed", e);
                 }

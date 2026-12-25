@@ -7696,6 +7696,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void pinMessage(TLRPC.Chat chat, TLRPC.User user, int id, boolean unpin, boolean oneSide, boolean notify) {
+        if (org.telegram.messenger.shad.ShadUiBridge.tryPinMessage(chat, user, id, unpin)) {
+            return;
+        }
         if (chat == null && user == null) {
             return;
         }
@@ -12843,6 +12846,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
+        org.telegram.messenger.shad.ShadUiBridge.onDialogOpened(dialogId);
         boolean createReadTask;
 
         if (threadId != 0) {
