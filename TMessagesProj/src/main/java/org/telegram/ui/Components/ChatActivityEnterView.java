@@ -7316,6 +7316,9 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private ActionBarMenuSubItem actionScheduleButton;
     private boolean onSendLongClick(View view) {
+        if (parentFragment != null && org.telegram.messenger.shad.ShadUiBridge.isShadDialog(parentFragment.getDialogId())) {
+            return org.telegram.messenger.shad.ShadQuickUi.showGeneralTemplates(getContext(), this);
+        }
         if (isInScheduleMode() || parentFragment != null && parentFragment.getChatMode() == ChatActivity.MODE_QUICK_REPLIES || animatorEphemeralMessageVisibility.getValue()) {
             return false;
         }

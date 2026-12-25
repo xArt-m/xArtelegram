@@ -4030,7 +4030,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         undoView.showWithAction(did, UndoView.ACTION_REMOVED_FROM_FOLDER, neverShow.size(), filter, null, null);
                     }
                     hideActionMode(false);
-                } else if (id == pin || id == read || id == delete || id == clear || id == mute || id == archive || id == block || id == archive2 || id == pin2) {
+                } else if (id == pin || id == read || id == delete || id == clear || id == mute || id == archive || id == block || id == archive2 || id == pin2 || id == org.telegram.messenger.shad.ShadUiBridge.ACTION_SHAD_ARCHIVE2 || id == org.telegram.messenger.shad.ShadUiBridge.ACTION_SHAD_RESTORE) {
                     performSelectedDialogsAction(selectedDialogs, id, true, false);
                 }
             }
@@ -6808,6 +6808,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         readItem = otherItem.addSubItem(read, R.drawable.msg_markread, LocaleController.getString(R.string.MarkAsRead));
         clearItem = otherItem.addSubItem(clear, R.drawable.msg_clear, LocaleController.getString(R.string.ClearHistory));
         blockItem = otherItem.addSubItem(block, R.drawable.msg_block, LocaleController.getString(R.string.BlockUser));
+        otherItem.addSubItem(org.telegram.messenger.shad.ShadUiBridge.ACTION_SHAD_ARCHIVE2, R.drawable.msg_archive, LocaleController.getString(R.string.ShadArchive2));
+        otherItem.addSubItem(org.telegram.messenger.shad.ShadUiBridge.ACTION_SHAD_RESTORE, R.drawable.msg_unarchive, LocaleController.getString(R.string.ShadRestoreArchive));
 
         muteItem.setOnLongClickListener(e -> {
             performSelectedDialogsAction(selectedDialogs, mute, true, true);
@@ -8546,10 +8548,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         int[] icons = new int[]{
                 hasUnread ? R.drawable.msg_markread : 0,
                 SharedConfig.archiveHidden ? R.drawable.chats_pin : R.drawable.chats_unpin,
+                R.drawable.msg_archive,
         };
         CharSequence[] items = new CharSequence[]{
                 hasUnread ? LocaleController.getString(R.string.MarkAllAsRead) : null,
-                SharedConfig.archiveHidden ? LocaleController.getString(R.string.PinInTheList) : LocaleController.getString(R.string.HideAboveTheList)
+                SharedConfig.archiveHidden ? LocaleController.getString(R.string.PinInTheList) : LocaleController.getString(R.string.HideAboveTheList),
+                LocaleController.getString(R.string.ShadArchive2Title)
         };
         builder.setItems(items, icons, (d, which) -> {
             if (which == 0) {
@@ -8562,6 +8566,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     DialogCell dialogCell = findArchiveDialogCell(viewPages[a]);
                     viewPages[a].listView.toggleArchiveHidden(true, dialogCell);
                 }
+            } else if (which == 2) {
+                Bundle args = new Bundle();
+                args.putInt("folderId", 2);
+                presentFragment(new DialogsActivity(args));
             }
         });
         showDialog(builder.create());
@@ -8773,6 +8781,52 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 finishPreviewFragment();
             });
             previewMenu[0].addView(markAsUnreadItem);
+        }
+
+        if (!isCommunityCell && org.telegram.messenger.shad.ShadUiBridge.isShadDialog(dialogId)) {
+            org.telegram.messenger.shad.ShadModels.ArchiveType shadArchiveType =
+                    org.telegram.messenger.shad.ShadUiBridge.archiveTypeOfDialog(dialogId);
+            if (shadArchiveType == org.telegram.messenger.shad.ShadModels.ArchiveType.NONE) {
+                ActionBarMenuSubItem shadArchive1Item = new ActionBarMenuSubItem(getParentActivity(), false, false);
+                shadArchive1Item.setTextAndIcon(LocaleController.getString(R.string.ShadArchive1), R.drawable.msg_archive);
+                shadArchive1Item.setMinimumWidth(160);
+                shadArchive1Item.setOnClickListener(e -> {
+                    org.telegram.messenger.shad.ShadUiBridge.moveDialogToArchive(dialogId, org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_1);
+                    finishPreviewFragment();
+                });
+                previewMenu[0].addView(shadArchive1Item);
+                ActionBarMenuSubItem shadArchive2Item = new ActionBarMenuSubItem(getParentActivity(), false, false);
+                shadArchive2Item.setTextAndIcon(LocaleController.getString(R.string.ShadArchive2), R.drawable.msg_archive);
+                shadArchive2Item.setMinimumWidth(160);
+                shadArchive2Item.setOnClickListener(e -> {
+                    org.telegram.messenger.shad.ShadUiBridge.moveDialogToArchive(dialogId, org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_2);
+                    finishPreviewFragment();
+                });
+                previewMenu[0].addView(shadArchive2Item);
+            } else {
+                ActionBarMenuSubItem shadRestoreItem = new ActionBarMenuSubItem(getParentActivity(), false, false);
+                shadRestoreItem.setTextAndIcon(LocaleController.getString(R.string.ShadRestoreArchive), R.drawable.msg_unarchive);
+                shadRestoreItem.setMinimumWidth(160);
+                shadRestoreItem.setOnClickListener(e -> {
+                    org.telegram.messenger.shad.ShadUiBridge.moveDialogToArchive(dialogId, org.telegram.messenger.shad.ShadModels.ArchiveType.NONE);
+                    finishPreviewFragment();
+                });
+                previewMenu[0].addView(shadRestoreItem);
+                ActionBarMenuSubItem shadMoveArchiveItem = new ActionBarMenuSubItem(getParentActivity(), false, false);
+                org.telegram.messenger.shad.ShadModels.ArchiveType shadOtherArchive =
+                        shadArchiveType == org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_1
+                                ? org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_2
+                                : org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_1;
+                shadMoveArchiveItem.setTextAndIcon(LocaleController.getString(
+                        shadOtherArchive == org.telegram.messenger.shad.ShadModels.ArchiveType.ARCHIVE_1
+                                ? R.string.ShadArchive1 : R.string.ShadArchive2), R.drawable.msg_archive);
+                shadMoveArchiveItem.setMinimumWidth(160);
+                shadMoveArchiveItem.setOnClickListener(e -> {
+                    org.telegram.messenger.shad.ShadUiBridge.moveDialogToArchive(dialogId, shadOtherArchive);
+                    finishPreviewFragment();
+                });
+                previewMenu[0].addView(shadMoveArchiveItem);
+            }
         }
 
         final boolean[] hasPinAction = new boolean[1];
@@ -9419,6 +9473,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void performSelectedDialogsAction(ArrayList<Long> selectedDialogs, int action, boolean alert, boolean longPress, HashSet<Long> dialogsIdsToRevoke) {
         if (getParentActivity() == null) {
+            return;
+        }
+        if (org.telegram.messenger.shad.ShadUiBridge.handleDialogsArchiveAction(selectedDialogs, action)) {
+            hideActionMode(false);
             return;
         }
         MessagesController.DialogFilter filter;

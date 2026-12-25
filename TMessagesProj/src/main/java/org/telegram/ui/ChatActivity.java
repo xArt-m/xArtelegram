@@ -1302,6 +1302,8 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
+    public final static int OPTION_SHAD_COPY_PHONE = 9001;
+    public final static int OPTION_SHAD_PHONE_TEMPLATES = 9002;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -35639,6 +35641,18 @@ public class ChatActivity extends BaseFragment implements
                 presentFragment(new ContactAddActivity(args));
                 break;
             }
+            case OPTION_SHAD_COPY_PHONE: {
+                java.util.List<org.telegram.messenger.shad.PhoneNumberNormalizer.PhoneMatch> shadPhones =
+                        org.telegram.messenger.shad.PhoneNumberNormalizer.findPhoneNumbers(selectedObject.messageOwner.message);
+                if (!shadPhones.isEmpty()) {
+                    AndroidUtilities.addToClipboard(shadPhones.get(0).normalized);
+                }
+                break;
+            }
+            case OPTION_SHAD_PHONE_TEMPLATES: {
+                org.telegram.messenger.shad.ShadQuickUi.showPhoneTemplates(getParentActivity(), selectedObject, chatActivityEnterView);
+                break;
+            }
             case OPTION_COPY_PHONE_NUMBER: {
                 AndroidUtilities.addToClipboard(selectedObject.messageOwner.media.phone_number);
                 break;
@@ -47335,6 +47349,17 @@ public class ChatActivity extends BaseFragment implements
             options.add(OPTION_DELETE);
             icons.add(deleteIconRes);
         } else if (type == 1) {
+            if (selectedObject != null && selectedObject.messageOwner != null
+                    && selectedObject.messageOwner.message != null
+                    && org.telegram.messenger.shad.ShadUiBridge.isShadDialog(dialog_id)
+                    && !org.telegram.messenger.shad.PhoneNumberNormalizer.findPhoneNumbers(selectedObject.messageOwner.message).isEmpty()) {
+                items.add(LocaleController.getString(R.string.ShadCopyNumber));
+                options.add(OPTION_SHAD_COPY_PHONE);
+                icons.add(R.drawable.msg_copy);
+                items.add(LocaleController.getString(R.string.ShadPhoneQuickReply));
+                options.add(OPTION_SHAD_PHONE_TEMPLATES);
+                icons.add(R.drawable.menu_reply);
+            }
             if (currentChat != null) {
                 if ((allowChatActions || isEphemeralFromBot) && (primaryMessage == null || !primaryMessage.isWelcomeMessage()) && !isInsideContainer && chatMode != MODE_WELCOME_MESSAGES) {
                     items.add(LocaleController.getString(R.string.Reply));

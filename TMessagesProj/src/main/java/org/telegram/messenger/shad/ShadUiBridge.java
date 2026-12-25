@@ -2174,6 +2174,83 @@ public final class ShadUiBridge {
         }
     }
 
+    // ------------------------------------------------------------- archives
+
+    /** Mirrors DialogsActivity's private action ids for archive actions. */
+    public static final int ACTION_TG_ARCHIVE = 105;
+    public static final int ACTION_TG_ARCHIVE2 = 107;
+    public static final int ACTION_SHAD_ARCHIVE2 = 9003;
+    public static final int ACTION_SHAD_RESTORE = 9004;
+
+    public static ShadModels.ArchiveType archiveTypeOfDialog(long dialogId) {
+        ShadDatabase.PeerRecord peer = resolveByDialogId(dialogId);
+        ShadDatabase database = db();
+        if (peer == null || database == null) {
+            return ShadModels.ArchiveType.NONE;
+        }
+        ShadModels.ShadConversation conv = database.getConversation(
+                peer.localAccountId, peer.shadGuid);
+        return conv != null && conv.archiveType != null
+                ? conv.archiveType : ShadModels.ArchiveType.NONE;
+    }
+
+    public static void moveDialogToArchive(long dialogId, ShadModels.ArchiveType type) {
+        ShadDatabase.PeerRecord peer = resolveByDialogId(dialogId);
+        if (peer == null) {
+            return;
+        }
+        ShadModels.ConversationKey key = new ShadModels.ConversationKey(
+                peer.localAccountId, peer.shadGuid);
+        UnifiedInboxController.getInstance().moveToArchive(key, type);
+        refreshDialogRow(key);
+    }
+
+    /**
+     * Handles DialogsActivity archive actions for selections consisting
+     * entirely of Shad dialogs. Returns true when handled (Archive1/2 are
+     * local metadata only; the server conversation is never deleted).
+     */
+    public static boolean handleDialogsArchiveAction(ArrayList<Long> selectedDialogs, int action) {
+        if (selectedDialogs == null || selectedDialogs.isEmpty()) {
+            return false;
+        }
+        if (action != ACTION_TG_ARCHIVE && action != ACTION_TG_ARCHIVE2
+                && action != ACTION_SHAD_ARCHIVE2 && action != ACTION_SHAD_RESTORE) {
+            return false;
+        }
+        ShadDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        List<ShadModels.ConversationKey> keys = new ArrayList<>();
+        for (Long dialogId : selectedDialogs) {
+            ShadDatabase.PeerRecord peer = resolveByDialogId(dialogId);
+            if (peer == null) {
+                return false;
+            }
+            keys.add(new ShadModels.ConversationKey(peer.localAccountId, peer.shadGuid));
+        }
+        for (ShadModels.ConversationKey key : keys) {
+            ShadModels.ShadConversation conv = database.getConversation(
+                    key.localAccountId, key.shadChatId);
+            ShadModels.ArchiveType current = conv != null && conv.archiveType != null
+                    ? conv.archiveType : ShadModels.ArchiveType.NONE;
+            ShadModels.ArchiveType target;
+            if (action == ACTION_SHAD_ARCHIVE2) {
+                target = ShadModels.ArchiveType.ARCHIVE_2;
+            } else if (action == ACTION_SHAD_RESTORE) {
+                target = ShadModels.ArchiveType.NONE;
+            } else {
+                target = current == ShadModels.ArchiveType.NONE
+                        ? ShadModels.ArchiveType.ARCHIVE_1
+                        : ShadModels.ArchiveType.NONE;
+            }
+            UnifiedInboxController.getInstance().moveToArchive(key, target);
+            refreshDialogRow(key);
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------- small helpers
 
     private static String firstString(JSONObject obj, String... keys) {
