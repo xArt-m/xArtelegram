@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.1 (201)
+- signIn INVALID INPUT root cause addressed: RSA keypair is now 2048-bit like the
+  maintained Shad clients (server rejects 1024-bit keys at signIn validation).
+- Login errors are now Shad-mapped messages (invalid input / network / server /
+  invalid passkey) instead of generic Telegram error text; code-expired handled.
+- Shad-only connectivity preflight before login requests: DC discovery refresh,
+  sticky host dropped on failure so requests rotate across Shad servers.
+  Telegram proxy/MTProto is never consulted for Shad traffic.
+
+
 ## 2.0.0 (200)
 - Root-cause fix of the real-device login errors (INVALID INPUT / no phone_code_hash):
   sendCode now always sends pass_key (null when absent), parses the real server

@@ -288,6 +288,27 @@ public final class ShadClient {
         }
     }
 
+    /**
+     * Connectivity check against the SHAD infrastructure only (never Telegram
+     * proxy/MTProto): verifies DC discovery reachability and refreshes the
+     * host list. On failure the cached discovery is dropped so the next
+     * request rotates through the remaining hosts. Returns true when Shad
+     * servers look reachable.
+     */
+    public static boolean checkShadConnectivity() {
+        List<String> hosts = fetchDiscoveredHosts();
+        if (!hosts.isEmpty()) {
+            discoveredCache = hosts;
+            discoveredAtMs = System.currentTimeMillis();
+            return true;
+        }
+        synchronized (ShadClient.class) {
+            discoveredCache = null;
+            discoveredAtMs = 0;
+        }
+        return false;
+    }
+
     @NonNull
     private static List<String> candidateHosts(@NonNull ShadSession session) {
         Set<String> hosts = new LinkedHashSet<>();
@@ -501,6 +522,9 @@ public final class ShadClient {
     @NonNull
     public static ShadConfig.FailureKind kindForStatus(@NonNull String status) {
         String s = status.toUpperCase();
+        if (s.contains("INVALID_INPUT") || s.contains("INVALID_INPUT".toLowerCase())) {
+            return ShadConfig.FailureKind.PROTOCOL;
+        }
         if (s.contains("INVALID_AUTH") || s.contains("AUTH") || s.contains("UNAUTHORIZED") || s.contains("TOKEN")) {
             return ShadConfig.FailureKind.AUTH_EXPIRED;
         }

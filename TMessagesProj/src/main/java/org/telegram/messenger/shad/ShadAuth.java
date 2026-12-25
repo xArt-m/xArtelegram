@@ -139,6 +139,15 @@ public final class ShadAuth {
     public static SendCodeResult requestCodeEx(@NonNull Context context, @NonNull ShadSession session,
                                                @NonNull String phone, @Nullable String passKey)
             throws ShadConfig.ShadException {
+        // Shad-only connectivity preflight: refresh DC discovery; if Shad
+        // infrastructure is unreachable, drop the sticky host so the request
+        // rotates to the next Shad server (Telegram proxy is never involved).
+        try {
+            if (!ShadClient.checkShadConnectivity()) {
+                session.messengerHost = "";
+            }
+        } catch (Exception ignore) {
+        }
         session.phoneNumber = toInternationalDigits(phone);
         beginHandshake(session);
 

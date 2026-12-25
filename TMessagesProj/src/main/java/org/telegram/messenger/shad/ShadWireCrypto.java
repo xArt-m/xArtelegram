@@ -130,14 +130,14 @@ public final class ShadWireCrypto {
     }
 
     /**
-     * Generate a 1024-bit RSA keypair as used by the reference clients.
-     *
-     * @return [encodedPublicKey, privateKeyPemPkcs8]
+     * Generate a 2048-bit RSA keypair, as the maintained Shad clients do
+     * (MAXRubika Cipher.create_keys uses RSA-2048; the server rejects weaker
+     * keys at signIn validation). @return [encodedPublicKey, privateKeyPemPkcs8]
      */
     @NonNull
     public static String[] generateRsaKeys() throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
-        gen.initialize(1024, SECURE);
+        gen.initialize(2048, SECURE);
         KeyPair kp = gen.generateKeyPair();
         String pubB64 = Base64.encodeToString(kp.getPublic().getEncoded(), Base64.NO_WRAP);
         String pubEncoded = transformV6(pubB64);

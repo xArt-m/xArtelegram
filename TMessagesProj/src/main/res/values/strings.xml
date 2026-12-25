@@ -10872,6 +10872,10 @@
     <string name="XArtUnread">unread</string>
     <string name="XArtRemoveAccount">Remove account</string>
     <string name="XArtLoginTitle">Sign in to Shad</string>
+    <string name="XArtShadInvalidInput">The Shad server rejected this request. Please check the phone number and try again.</string>
+    <string name="XArtShadNetworkError">Cannot reach Shad servers. Check your internet connection and try again — the app will automatically rotate to another Shad server.</string>
+    <string name="XArtShadServerError">Shad server error. Please try again in a moment.</string>
+    <string name="XArtShadInvalidPasskey">Incorrect two-step password. Please try again.</string>
     <string name="XArtPhoneHint">Phone number</string>
     <string name="XArtRequestCode">Send code</string>
     <string name="XArtCodeHint">Enter the code</string>

@@ -1711,6 +1711,25 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         return bundle;
     }
 
+    private String shadErrorText(org.telegram.messenger.shad.ShadConfig.ShadException err) {
+        String st = err.serverStatus != null ? err.serverStatus : "";
+        String msg = err.getMessage() != null ? err.getMessage() : "";
+        String all = (st + " " + msg).toUpperCase();
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK) {
+            return getString("XArtShadNetworkError", R.string.XArtShadNetworkError);
+        }
+        if (all.contains("INVALID_INPUT")) {
+            return getString("XArtShadInvalidInput", R.string.XArtShadInvalidInput);
+        }
+        if (all.contains("INVALID_PASSKEY") || all.contains("INVALID_PASSWORD") || all.contains("PASSWORD")) {
+            return getString("XArtShadInvalidPasskey", R.string.XArtShadInvalidPasskey);
+        }
+        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER) {
+            return getString("XArtShadServerError", R.string.XArtShadServerError);
+        }
+        return getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + msg;
+    }
+
     private TLRPC.TL_auth_sentCode shadFabricateSentCode() {
         TLRPC.TL_auth_sentCode sent = new TLRPC.TL_auth_sentCode();
         TLRPC.TL_auth_sentCodeTypeSms sms = new TLRPC.TL_auth_sentCodeTypeSms();
@@ -3300,10 +3319,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             setPage(VIEW_PASSWORD, true, bundle, false);
                         } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
-                        } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK) {
-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
                         } else {
-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), shadErrorText(err));
                         }
                     });
                 }).start();
@@ -5376,14 +5393,24 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         nextPressed = false;
                         showDoneButton(false, true);
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
-                    } else if (err != null && err.kind != org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL) {
+                    } else if (err != null && "CodeIsExpired".equals(err.serverStatus)) {
                         nextPressed = false;
                         showDoneButton(false, true);
-                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
-                    } else {
+                        for (int a = 0; a < codeFieldContainer.codeField.length; a++) {
+                            codeFieldContainer.codeField[a].setText("");
+                        }
+                        codeFieldContainer.isFocusSuppressed = false;
+                        codeFieldContainer.codeField[0].requestFocus();
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
+                    } else if (err != null && err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL
+                            && !"INVALID_INPUT".equals(err.serverStatus)) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         shakeWrongCode();
+                    } else {
+                        nextPressed = false;
+                        showDoneButton(false, true);
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), shadErrorText(err));
                     }
                 });
             }).start();
@@ -5982,8 +6009,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
                     } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK
-                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER) {
-                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + err.getMessage());
+                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER
+                            || "INVALID_INPUT".equals(err.serverStatus)) {
+                        needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), shadErrorText(err));
                     } else {
                         onPasscodeError(true);
                     }
