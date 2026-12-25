@@ -179,12 +179,13 @@ public final class ShadUiBridge {
                 return;
             }
             UserConfig userConfig = UserConfig.getInstance(0);
-            if (userConfig.isClientActivated()) {
-                return;
-            }
             ShadModels.ShadAccount first = accounts.get(0);
             ShadDatabase.PeerRecord self = selfPeer(first);
             if (self == null) {
+                return;
+            }
+            TLRPC.User current = userConfig.getCurrentUser();
+            if (current != null && current.id == self.peerId) {
                 return;
             }
             TLRPC.User user = toTlUser(self, true);
@@ -2171,6 +2172,53 @@ public final class ShadUiBridge {
                 key.localAccountId, key.shadChatId);
         if (conv != null) {
             executor.execute(() -> seedConversation(conv, true));
+        }
+    }
+
+    /**
+     * Fully removes one Shad account: stops its sync, deletes its encrypted
+     * session and local data, purges bridge peer caches, and removes its
+     * synthetic dialogs from the Telegram UI storage. Other accounts are
+     * untouched. Server-side data on Shad is not deleted.
+     */
+    public static void removeAccountEverywhere(String localAccountId) {
+        try {
+            ShadDatabase database = db();
+            List<Long> dialogIds = new ArrayList<>();
+            if (database != null) {
+                for (int archive = 0; archive <= 2; archive++) {
+                    for (ShadModels.ShadConversation conv : database.getUnifiedInbox(archive)) {
+                        if (localAccountId.equals(conv.localAccountId)) {
+                            ShadDatabase.PeerRecord peer = database.getPeerByGuid(
+                                    localAccountId, conv.shadChatId);
+                            if (peer != null) {
+                                dialogIds.add(dialogIdForRecord(peer, conv.chatType));
+                            }
+                        }
+                    }
+                }
+            }
+            String prefix = localAccountId + ":";
+            peersByKey.keySet().removeIf(k -> k.startsWith(prefix));
+            peersById.values().removeIf(p -> localAccountId.equals(p.localAccountId));
+            seededMaxByConv.keySet().removeIf(k -> k.startsWith(prefix));
+            notifyBaselineByConv.keySet().removeIf(k -> k.startsWith(prefix));
+            lastOpenedAt.keySet().removeIf(k -> k.startsWith(prefix));
+            ShadSyncEngine.getInstance().stopAccount(localAccountId);
+            ShadAccountRegistry.getInstance().removeAccount(localAccountId);
+            AndroidUtilities.runOnUIThread(() -> {
+                for (Long did : dialogIds) {
+                    try {
+                        mc().deleteDialog(did, 0);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                NotificationCenter.getInstance(0).postNotificationName(
+                        NotificationCenter.dialogsNeedReload);
+                ensureActivated();
+            });
+        } catch (Throwable t) {
+            FileLog.e("xart shad removeAccountEverywhere failed", t);
         }
     }
 

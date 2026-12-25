@@ -345,6 +345,7 @@ public final class ShadDatabase extends SQLiteOpenHelper {
             db.delete("accounts", "local_id=?", new String[]{localAccountId});
             db.delete("conversations", "local_account_id=?", new String[]{localAccountId});
             db.delete("messages", "local_account_id=?", new String[]{localAccountId});
+            db.delete("peers", "local_account_id=?", new String[]{localAccountId});
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();

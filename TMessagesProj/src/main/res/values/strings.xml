@@ -46,6 +46,12 @@
     <string name="ShadTemplateBodyHint">Text (use {phone} for the number)</string>
     <string name="ShadTemplateSave">Save</string>
     <string name="ShadTemplateCancel">Cancel</string>
+    <string name="ShadRemoveAccount">Remove account</string>
+    <string name="ShadReconnectAccount">Reconnect / sync</string>
+    <string name="ShadRemoveAccountConfirm">Remove this account and its local conversations from this device? Data on the Shad server is not deleted.</string>
+    <string name="ShadAccountRemoved">Account removed</string>
+    <string name="ShadSyncingAccount">Syncing account…</string>
+    <string name="ShadNoAccounts">No Shad accounts yet. Add one above.</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
     <string name="LanguageNameInEnglish">English</string>

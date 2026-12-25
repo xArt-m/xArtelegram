@@ -50,6 +50,7 @@ public class ShadLoginActivity extends Activity {
     private Button actionButton;
     private TextView statusText;
     private ProgressBar progressBar;
+    private LinearLayout accountsLayout;
 
     private ShadApiClient client;
     private String phoneE164;
@@ -108,6 +109,17 @@ public class ShadLoginActivity extends Activity {
         progressBar = new ProgressBar(this);
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, matchWrap());
+
+        TextView accountsTitle = new TextView(this);
+        accountsTitle.setText(R.string.ShadAccounts);
+        accountsTitle.setTextSize(18);
+        accountsTitle.setTextColor(Color.BLACK);
+        root.addView(accountsTitle, matchWrap());
+
+        accountsLayout = new LinearLayout(this);
+        accountsLayout.setOrientation(LinearLayout.VERTICAL);
+        root.addView(accountsLayout, matchWrap());
+        refreshAccountsList();
 
         ScrollView scrollView = new ScrollView(this);
         scrollView.addView(root);
@@ -283,6 +295,68 @@ public class ShadLoginActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void refreshAccountsList() {
+        if (accountsLayout == null) {
+            return;
+        }
+        accountsLayout.removeAllViews();
+        ShadAccountRegistry registry = ShadAccountRegistry.getInstance();
+        registry.init(ApplicationLoader.applicationContext);
+        java.util.List<ShadModels.ShadAccount> accounts = registry.getAccounts();
+        if (accounts.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText(R.string.ShadNoAccounts);
+            empty.setTextColor(Color.GRAY);
+            accountsLayout.addView(empty, matchWrap());
+            return;
+        }
+        for (ShadModels.ShadAccount account : accounts) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            TextView label = new TextView(this);
+            String name = account.displayName != null && !account.displayName.isEmpty()
+                    ? account.displayName : account.phoneNumber;
+            label.setText(name + " \u00b7 " + account.connectionState);
+            label.setTextColor(Color.BLACK);
+            label.setTextSize(15);
+            row.addView(label, matchWrap());
+
+            LinearLayout buttons = new LinearLayout(this);
+            Button reconnect = new Button(this);
+            reconnect.setText(R.string.ShadReconnectAccount);
+            reconnect.setOnClickListener(v -> {
+                ShadSyncEngine.getInstance().startAccount(account.localId);
+                Toast.makeText(this, R.string.ShadSyncingAccount, Toast.LENGTH_SHORT).show();
+            });
+            buttons.addView(reconnect);
+            Button remove = new Button(this);
+            remove.setText(R.string.ShadRemoveAccount);
+            remove.setOnClickListener(v -> confirmRemove(account));
+            buttons.addView(remove);
+            row.addView(buttons, matchWrap());
+
+            accountsLayout.addView(row, matchWrap());
+        }
+    }
+
+    private void confirmRemove(ShadModels.ShadAccount account) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.ShadRemoveAccount)
+                .setMessage(R.string.ShadRemoveAccountConfirm)
+                .setPositiveButton(android.R.string.yes, (d, w) -> {
+                    executor.execute(() -> {
+                        org.telegram.messenger.shad.ShadUiBridge.removeAccountEverywhere(account.localId);
+                        runOnUiThread(() -> {
+                            refreshAccountsList();
+                            Toast.makeText(this, R.string.ShadAccountRemoved, Toast.LENGTH_SHORT).show();
+                        });
+                    });
+                })
+                .setNegativeButton(android.R.string.no, null)
+                .show();
     }
 
     private String formatError(Exception e) {
