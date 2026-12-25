@@ -1,10 +1,21 @@
 /*
- * xA Sh — live update center.
+ * xA Sh — live update center (getChatsUpdates polling).
  *
- * Each connected Shad account runs its OWN polling loop, fully isolated. A failure on
- * one account (network drop, temporary error) must never disconnect or crash the others.
- * The loop tracks a per-account update offset to drop duplicates, reconciles edits and
- * deletes, reconnects with exponential backoff, and surfaces connection status to the UI.
+ * Each connected Shad account runs its OWN loop, fully isolated: one account
+ * failing (network, server, auth) never affects the others. The loop keeps a
+ * per-account incremental state, deduplicates (account, chat, message) triples
+ * (edits keyed by text hash), suppresses the first-poll chat flood the way the
+ * reference clients do, backs off exponentially on transient errors, and stops
+ * permanently on INVALID_AUTH so the UI can ask for a fresh login instead of
+ * hammering the service with a dead session.
+ *
+ * Response shape follows the reference dispatcher: data.{state, new_state,
+ * message_updates[{action, state, object_guid, message}], chats[{...,
+ * last_message, last_seen_peer_mid}]}.
+ *
+ * Recovery note: state-based polling is the recovery mechanism itself — after
+ * a disconnect the next poll asks the server for everything since the last
+ * state, so missed updates are fetched rather than depending on a push stream.
  */
 
 package org.telegram.messenger.shad;
@@ -18,7 +29,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,10 +48,11 @@ public final class ShadUpdates {
 
     private static final long BASE_INTERVAL_MS = 1500;
     private static final long MAX_INTERVAL_MS = 30000;
+    private static final int MAX_SEEN_KEYS = 10000;
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
     private final Map<String, Loop> loops = new ConcurrentHashMap<>();
-    private final Set<Listener> listeners = new HashSet<>();
+    private final Set<Listener> listeners = ConcurrentHashMap.newKeySet();
 
     private static ShadUpdates instance;
 
@@ -63,14 +74,20 @@ public final class ShadUpdates {
     public synchronized void start(@NonNull ShadAccount account) {
         stop(account.getId());
         Loop loop = new Loop(account);
+        if (account.session.updatesState > 0) {
+            loop.state = account.session.updatesState;
+        }
         loops.put(account.getId(), loop);
         loop.future = scheduler.schedule(loop, 0, TimeUnit.MILLISECONDS);
     }
 
     public synchronized void stop(@NonNull String accountId) {
         Loop loop = loops.remove(accountId);
-        if (loop != null && loop.future != null) {
-            loop.future.cancel(true);
+        if (loop != null) {
+            loop.stopped = true;
+            if (loop.future != null) {
+                loop.future.cancel(true);
+            }
         }
     }
 
@@ -83,70 +100,156 @@ public final class ShadUpdates {
     private final class Loop implements Runnable {
         final ShadAccount account;
         ScheduledFuture<?> future;
-        long offset;
+        volatile boolean stopped;
+        long state;
         long interval = BASE_INTERVAL_MS;
+        boolean firstPoll = true;
+        ShadAccount.Status lastDispatchedStatus;
+        final Set<String> seen = ConcurrentHashMap.newKeySet();
 
         Loop(@NonNull ShadAccount account) {
             this.account = account;
         }
 
+        private void dispatchStatus(@NonNull ShadAccount.Status status, @Nullable String error) {
+            if (status == lastDispatchedStatus && error == null) {
+                return;
+            }
+            lastDispatchedStatus = status;
+            for (Listener l : listeners) {
+                l.onStatusChanged(account.getId(), status, error);
+            }
+        }
+
+        private boolean markSeen(@NonNull String key) {
+            if (seen.size() > MAX_SEEN_KEYS) {
+                seen.clear();
+            }
+            return seen.add(key);
+        }
+
         @Override
         public void run() {
+            if (stopped) {
+                return;
+            }
             try {
-                JSONObject params = new JSONObject();
-                params.put("offset", offset);
-                JSONObject resp = ShadClient.request(ShadConfig.Method.GET_UPDATES, params, account.session);
-                JSONArray updates = resp.optJSONArray("updates");
-                if (updates != null && updates.length() > 0) {
-                    List<ShadModels.ShadMessage> messages = new ArrayList<>();
+                long nowSec = System.currentTimeMillis() / 1000;
+                long requestState = state > 0 ? state : Math.max(0, nowSec - 150);
+                JSONObject input = new JSONObject();
+                input.put("state", requestState);
+                JSONObject resp = ShadClient.request(ShadConfig.Method.GET_CHATS_UPDATES, input, account.session);
+                JSONObject data = resp.optJSONObject("data");
+                if (data == null) {
+                    data = resp;
+                }
+
+                long newState = state;
+                newState = Math.max(newState, data.optLong("state", 0));
+                newState = Math.max(newState, data.optLong("new_state", 0));
+
+                List<ShadModels.ShadMessage> fresh = new ArrayList<>();
+
+                JSONArray updates = data.optJSONArray("message_updates");
+                if (updates != null) {
                     for (int i = 0; i < updates.length(); i++) {
-                        JSONObject u = updates.optJSONObject(i);
-                        if (u == null) {
+                        JSONObject item = updates.optJSONObject(i);
+                        if (item == null) {
                             continue;
                         }
-                        long id = u.optLong("update_id", 0);
-                        if (id > offset) {
-                            offset = id;
+                        newState = Math.max(newState, item.optLong("state", 0));
+                        String action = item.optString("action", item.optString("type", "New"));
+                        JSONObject msgObj = item.optJSONObject("message");
+                        JSONObject src = msgObj != null ? msgObj : item;
+                        ShadModels.ShadMessage m = ShadModels.ShadMessage.fromJson(src);
+                        if (TextUtils.isEmpty(m.messageId)) {
+                            continue;
                         }
-                        JSONObject msgObj = u.optJSONObject("message");
-                        if (msgObj != null) {
-                            messages.add(ShadModels.ShadMessage.fromJson(msgObj));
+                        if (TextUtils.isEmpty(m.chatGuid)) {
+                            m.chatGuid = item.optString("object_guid", "");
                         }
-                    }
-                    if (!messages.isEmpty()) {
-                        dispatchMessages(account.getId(), messages);
+                        boolean isEdit = action.contains("Edit") || m.isEdited;
+                        String key = m.chatGuid + "|" + m.messageId
+                                + (isEdit ? "|e|" + Math.abs(m.text != null ? m.text.hashCode() : 0) : "");
+                        if (!markSeen(key)) {
+                            continue;
+                        }
+                        if (isEdit || action.contains("New") || action.contains("Add") || action.contains("Send")) {
+                            fresh.add(m);
+                        }
                     }
                 }
+
+                JSONArray chats = data.optJSONArray("chats");
+                if (chats != null) {
+                    for (int i = 0; i < chats.length(); i++) {
+                        JSONObject chatObj = chats.optJSONObject(i);
+                        if (chatObj == null) {
+                            continue;
+                        }
+                        JSONObject lastMsg = chatObj.optJSONObject("last_message");
+                        if (lastMsg == null) {
+                            JSONObject chatMeta = chatObj.optJSONObject("chat");
+                            if (chatMeta != null) {
+                                lastMsg = chatMeta.optJSONObject("last_message");
+                            }
+                        }
+                        if (lastMsg == null) {
+                            continue;
+                        }
+                        ShadModels.ShadMessage m = ShadModels.ShadMessage.fromJson(lastMsg);
+                        if (TextUtils.isEmpty(m.messageId)) {
+                            continue;
+                        }
+                        if (TextUtils.isEmpty(m.chatGuid)) {
+                            m.chatGuid = chatObj.optString("object_guid", "");
+                        }
+                        String key = m.chatGuid + "|" + m.messageId;
+                        boolean isNew = markSeen(key);
+                        // Reference clients suppress the initial chat-list flood:
+                        // on the first poll, chats only seed the dedup set.
+                        if (isNew && !firstPoll) {
+                            fresh.add(m);
+                        }
+                    }
+                }
+
+                firstPoll = false;
+                if (newState > state) {
+                    state = newState;
+                    account.session.updatesState = state;
+                }
+                if (!fresh.isEmpty()) {
+                    for (Listener l : listeners) {
+                        l.onNewMessages(account.getId(), fresh);
+                    }
+                }
+
                 interval = BASE_INTERVAL_MS;
                 account.status = ShadAccount.Status.CONNECTED;
-                dispatchStatus(account.getId(), ShadAccount.Status.CONNECTED, null);
+                account.lastSyncTime = System.currentTimeMillis();
+                dispatchStatus(ShadAccount.Status.CONNECTED, null);
             } catch (ShadConfig.ShadException e) {
                 account.status = ShadAccount.Status.ERROR;
-                account.lastError = e.getMessage();
-                dispatchStatus(account.getId(), ShadAccount.Status.ERROR, e.getMessage());
+                account.lastError = e.kind.name() + ": " + e.getMessage();
+                dispatchStatus(ShadAccount.Status.ERROR, e.getMessage());
+                if (e.isAuthExpired()) {
+                    // Dead session: stop instead of hammering. UI must re-login this account.
+                    stopped = true;
+                    loops.remove(account.getId());
+                    return;
+                }
                 interval = Math.min(interval * 2, MAX_INTERVAL_MS);
             } catch (Exception e) {
                 account.status = ShadAccount.Status.ERROR;
                 account.lastError = e.getMessage();
-                dispatchStatus(account.getId(), ShadAccount.Status.ERROR, e.getMessage());
+                dispatchStatus(ShadAccount.Status.ERROR, e.getMessage());
                 interval = Math.min(interval * 2, MAX_INTERVAL_MS);
             } finally {
-                if (!Thread.currentThread().isInterrupted() && loops.containsKey(account.getId())) {
+                if (!stopped && loops.containsKey(account.getId())) {
                     future = scheduler.schedule(this, interval, TimeUnit.MILLISECONDS);
                 }
             }
-        }
-    }
-
-    private void dispatchMessages(@NonNull String accountId, @NonNull List<ShadModels.ShadMessage> messages) {
-        for (Listener l : listeners) {
-            l.onNewMessages(accountId, messages);
-        }
-    }
-
-    private void dispatchStatus(@NonNull String accountId, @NonNull ShadAccount.Status status, @Nullable String error) {
-        for (Listener l : listeners) {
-            l.onStatusChanged(accountId, status, error);
         }
     }
 

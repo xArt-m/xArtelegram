@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.06 (106)
+- Replaced the placeholder Shad transport with the real API v6 wire protocol
+  (handshake/authenticated envelopes, transformV6, RSA sign/OAEP, host failover).
+- Real login flow: sendCode -> signIn -> registerDevice; two-step via the documented
+  pass_key restart (see capability matrix in API_DOCUMENTATION.md).
+- Messaging RPCs (send/forward/edit/delete/seen/typing), chunked media upload
+  (requestSendFile + UploadFile.ashx) and GetFile.ashx download.
+- Per-account getChatsUpdates polling loops with dedup, backoff and INVALID_AUTH stop;
+  loops restart automatically for saved accounts on app start.
+- First-run gate now checks for a Shad account (XArtLoginActivity), not Telegram activation.
+- Removed Telegram proxy settings rows and Stories (strip/FAB/hints/menu) from the UI.
+
+
 ## 1.05 (105) — xA Sh
 
 - Rebranded to **xA Sh**, package `com.xart.sh.manager`, version `1.05`/`105`.

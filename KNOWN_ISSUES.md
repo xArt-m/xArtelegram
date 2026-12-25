@@ -1,13 +1,15 @@
 # xA Sh — known issues / honest status
 
-1. **Live Shad wire format unverified in this environment.** There is no Android SDK or
-   real Shad account available here, so the APK is built by GitHub Actions and the Shad
-   envelope (`ShadClient.Serializer`, `ShadAuth.parseLogin`, `ShadMedia` multipart layout)
-   must be confirmed against a real account. The code is structured so this is a
-   one-place fix. See `API_DOCUMENTATION.md`.
+1. **Live Shad wire format not yet proven on a real account.** The transport
+   (`ShadWireCrypto`/`ShadClient`/`ShadAuth`/`ShadMedia`) now implements the v6 protocol
+   cross-checked in independent reference implementations (Python + PHP crypto
+   byte-identical). It still must be confirmed with a real authorized Shad account:
+   host selection, registerDevice fields, two-step-login behavior and the exact upload
+   headers are the most likely mismatch points. Errors are typed and surfaced, never faked.
+   See `API_DOCUMENTATION.md` capability matrix.
 2. **No compile run locally.** `javac`/Android SDK are unavailable in the sandbox; the
-   first GitHub Actions build is the compiler of record. New Java files were brace/
-   syntax-checked and written against existing Telegram APIs only.
+   GitHub Actions build is the compiler of record. New/rewritten Java was signature- and
+   brace-checked against the existing codebase before pushing.
 3. **Chat list / conversation screens** still render through Telegram's original
    `DialogsActivity` data path for the Telegram-derived UI shell; the Shad unified inbox
    (`UnifiedInbox`) is the account-aware data layer to bind into the chat list. Binding

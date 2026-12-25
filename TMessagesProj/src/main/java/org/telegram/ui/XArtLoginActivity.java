@@ -170,7 +170,19 @@ public class XArtLoginActivity extends BaseFragment {
             new Thread(() -> {
                 try {
                     ShadSession s = ShadAuth.twoStepVerify(getContext(), pendingSession, password);
-                    finishLogin(s);
+                    if (s.authenticated || (s.auth != null && !s.auth.isEmpty())) {
+                        finishLogin(s);
+                    } else {
+                        // pass_key restart succeeded: a fresh code was sent, collect it again.
+                        AndroidUtilities.runOnUIThread(() -> {
+                            step = STEP_CODE;
+                            passwordField.setVisibility(View.GONE);
+                            codeField.setVisibility(View.VISIBLE);
+                            codeField.setText("");
+                            actionButton.setText(LocaleController.getString(R.string.XArtSignIn));
+                            actionButton.setEnabled(true);
+                        });
+                    }
                 } catch (ShadConfig.ShadException e) {
                     AndroidUtilities.runOnUIThread(() -> {
                         actionButton.setEnabled(true);

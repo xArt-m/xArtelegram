@@ -1,12 +1,31 @@
 /*
- * xA Sh — Shad HTTP transport.
+ * xA Sh — Shad API v6 transport.
  *
- * Thin JSON-over-HTTPS client for the Shad API. It builds the request envelope,
- * attaches the authenticated session headers when available, POSTs the payload and
- * returns the parsed server response. The exact wire format (encryption/serialization
- * the real Shad servers expect) must be confirmed against a live account; the
- * {@code serializeRequest} / {@code parseResponse} hooks are where that adaptation
- * belongs so the rest of the app never deals with transport details.
+ * Implements the wire format shared by the inspected public reference
+ * implementations (Python "shadism", PHP "shad-serializer-laravel"):
+ *
+ *  Inner payload (JSON, AES-256-CBC encrypted, IV = 16 zero bytes, PKCS#7):
+ *    {"client": {app_name, app_version, platform, package, lang_code},
+ *     "method": "<rpc method>", "input": {...}}
+ *
+ *  Handshake envelope (sendCode / signIn, before auth exists):
+ *    {"api_version": "6", "tmp_session": "<32-char tmp session>", "data_enc": "<b64>"}
+ *
+ *  Authenticated envelope:
+ *    {"api_version": "6", "auth": transformV6(auth), "data_enc": "<b64>",
+ *     "sign": RSA-SHA256 signature over data_enc (or sha256 fallback)}
+ *
+ *  POST https://<messenger-host>/  (root path), hosts fail over on
+ *  408/429/5xx and transport errors; a healthy host replaces the stored one.
+ *
+ *  Response: {"status": "OK"|..., "status_det": ..., "data_enc": "<b64>"}
+ *  is decrypted with the session key and merged over the plain top-level fields.
+ *  Non-OK statuses are mapped to typed FailureKinds (auth expired, rate limit,
+ *  server, network…) so per-account health reporting never confuses a dead
+ *  account with a dead network.
+ *
+ * Not yet verified against a live Shad account from this environment.
+ * See API_DOCUMENTATION.md.
  */
 
 package org.telegram.messenger.shad;
@@ -16,110 +35,441 @@ import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public final class ShadClient {
 
-    private static final int CONNECT_TIMEOUT = (int) TimeUnit.SECONDS.toMillis(15);
-    private static final int READ_TIMEOUT = (int) TimeUnit.SECONDS.toMillis(30);
+    private static final int CONNECT_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(15);
+    private static final int READ_TIMEOUT_MS = (int) TimeUnit.SECONDS.toMillis(30);
+    private static final byte[] ZERO_IV = new byte[16];
 
     private ShadClient() {
     }
 
-    public interface Serializer {
-        /** Convert a method + params into the body the server expects. Default: plain JSON. */
-        @NonNull
-        String serialize(@NonNull String method, @NonNull JSONObject params);
-    }
-
-    private static Serializer serializer = (method, params) -> params.toString();
-
-    public static void setSerializer(@NonNull Serializer s) {
-        serializer = s;
-    }
-
-    /**
-     * Perform a Shad API call.
-     *
-     * @param method  Shad method name (see {@link ShadConfig.Method}).
-     * @param params  request parameters (already normalized to ASCII digits where relevant).
-     * @param session authenticated session, or null for login calls.
-     */
+    /** Authenticated API call (envelope A). */
     @NonNull
-    public static JSONObject request(@NonNull String method, @NonNull JSONObject params, @Nullable ShadSession session)
+    public static JSONObject request(@NonNull String method, @Nullable JSONObject input, @NonNull ShadSession session)
             throws ShadConfig.ShadException {
-        HttpURLConnection conn = null;
+        return execute(method, input, session, false);
+    }
+
+    /** Login-handshake API call (envelope B, tmp_session). Used for sendCode/signIn. */
+    @NonNull
+    public static JSONObject handshakeRequest(@NonNull String method, @Nullable JSONObject input, @NonNull ShadSession session)
+            throws ShadConfig.ShadException {
+        return execute(method, input, session, true);
+    }
+
+    @NonNull
+    private static JSONObject execute(@NonNull String method, @Nullable JSONObject input,
+                                      @NonNull ShadSession session, boolean handshake)
+            throws ShadConfig.ShadException {
+        byte[] key = resolveEncryptionKey(session, handshake);
+
+        JSONObject inner = new JSONObject();
         try {
-            URL url = new URL(ShadConfig.getBaseUrl() + method);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(CONNECT_TIMEOUT);
-            conn.setReadTimeout(READ_TIMEOUT);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("platform", ShadConfig.PLATFORM);
-            conn.setRequestProperty("api_version", String.valueOf(ShadConfig.API_VERSION));
-            conn.setRequestProperty("app_version", ShadConfig.APP_VERSION);
-            if (session != null && !TextUtils.isEmpty(session.userGuid)) {
-                conn.setRequestProperty("user_guid", session.userGuid);
-                if (!TextUtils.isEmpty(session.auth)) {
-                    conn.setRequestProperty("auth", session.auth);
-                }
-                if (!TextUtils.isEmpty(session.deviceGuid)) {
-                    conn.setRequestProperty("device_guid", session.deviceGuid);
-                }
-            }
+            inner.put("client", clientMeta());
+            inner.put("method", method);
+            inner.put("input", input != null ? input : new JSONObject());
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad request payload", null);
+        }
 
-            String body = serializer.serialize(method, params);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
-            }
+        String dataEnc;
+        try {
+            byte[] iv = resolveIv(session);
+            dataEnc = ShadWireCrypto.encryptPayload(key, iv, inner.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "encrypt failed: " + e.getMessage(), null);
+        }
 
-            int code = conn.getResponseCode();
-            String response = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-            if (code < 200 || code >= 300) {
-                throw new ShadConfig.ShadException("HTTP " + code + ": " + response, code);
+        JSONObject envelope = new JSONObject();
+        try {
+            envelope.put("api_version", String.valueOf(ShadConfig.API_VERSION));
+            envelope.put("data_enc", dataEnc);
+            if (handshake) {
+                if (TextUtils.isEmpty(session.tmpSession)) {
+                    throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "tmp_session is missing for handshake", null);
+                }
+                envelope.put("tmp_session", session.tmpSession);
+            } else {
+                if (TextUtils.isEmpty(session.auth)) {
+                    throw new ShadConfig.ShadException(ShadConfig.FailureKind.AUTH_EXPIRED, "no auth in session", null);
+                }
+                String wireAuth = !TextUtils.isEmpty(session.decodeAuth)
+                        ? session.decodeAuth : ShadWireCrypto.transformV6(session.auth);
+                envelope.put("auth", wireAuth);
+                String sign;
+                try {
+                    if (!TextUtils.isEmpty(session.privateKey)) {
+                        sign = ShadWireCrypto.rsaSignSha256(session.privateKey, dataEnc);
+                    } else {
+                        sign = ShadWireCrypto.computeSignFallback(key, dataEnc);
+                    }
+                } catch (Exception e) {
+                    throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "signing failed: " + e.getMessage(), null);
+                }
+                envelope.put("sign", sign);
             }
-            JSONObject json = new JSONObject(response);
-            if (json.has("error") && !json.isNull("error")) {
-                JSONObject err = json.optJSONObject("error");
-                throw new ShadConfig.ShadException(err != null ? err.optString("message", "shad error") : "shad error",
-                        err != null ? err.optInt("code", -1) : -1);
-            }
-            return json;
         } catch (ShadConfig.ShadException e) {
             throw e;
         } catch (Exception e) {
-            throw new ShadConfig.ShadException("transport error: " + e.getMessage());
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad envelope: " + e.getMessage(), null);
+        }
+
+        return postWithFailover(envelope.toString().getBytes(StandardCharsets.UTF_8), session);
+    }
+
+    @NonNull
+    private static JSONObject clientMeta() {
+        JSONObject client = new JSONObject();
+        try {
+            client.put("app_name", ShadConfig.CLIENT_APP_NAME);
+            client.put("app_version", ShadConfig.CLIENT_APP_VERSION);
+            client.put("platform", ShadConfig.CLIENT_PLATFORM);
+            client.put("package", ShadConfig.CLIENT_PACKAGE);
+            client.put("lang_code", ShadConfig.CLIENT_LANG_CODE);
+        } catch (Exception ignore) {
+        }
+        return client;
+    }
+
+    @NonNull
+    private static byte[] resolveEncryptionKey(@NonNull ShadSession session, boolean handshake)
+            throws ShadConfig.ShadException {
+        if (!TextUtils.isEmpty(session.keyHex)) {
+            try {
+                byte[] key = ShadWireCrypto.fromHex(session.keyHex);
+                if (key.length == 16 || key.length == 24 || key.length == 32) {
+                    return key;
+                }
+            } catch (Exception ignore) {
             }
+        }
+        try {
+            if (handshake) {
+                return ShadWireCrypto.deriveAesKey(session.tmpSession != null ? session.tmpSession : "");
+            }
+            return ShadWireCrypto.deriveAesKey(session.auth != null ? session.auth : "");
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
+                    "cannot derive session key: " + e.getMessage(), null);
         }
     }
 
     @NonNull
-    private static String readStream(@Nullable InputStream is) {
-        if (is == null) {
-            return "";
+    private static byte[] resolveIv(@NonNull ShadSession session) {
+        if (!TextUtils.isEmpty(session.ivHex)) {
+            try {
+                byte[] iv = ShadWireCrypto.fromHex(session.ivHex);
+                if (iv.length == 16) {
+                    return iv;
+                }
+            } catch (Exception ignore) {
+            }
         }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                sb.append(line);
+        return ZERO_IV.clone();
+    }
+
+    @NonNull
+    private static List<String> candidateHosts(@NonNull ShadSession session) {
+        Set<String> hosts = new LinkedHashSet<>();
+        hosts.add(ShadConfig.getHost());
+        if (!TextUtils.isEmpty(session.messengerHost)) {
+            hosts.add(session.messengerHost);
+        }
+        for (String h : ShadConfig.DEFAULT_HOSTS) {
+            hosts.add(h);
+        }
+        return new ArrayList<>(hosts);
+    }
+
+    @NonNull
+    private static JSONObject postWithFailover(@NonNull byte[] body, @NonNull ShadSession session)
+            throws ShadConfig.ShadException {
+        ShadConfig.ShadException last = null;
+        for (String host : candidateHosts(session)) {
+            String url = "https://" + host + "/";
+            try {
+                HttpResult r = postOnce(url, body);
+                if (r.code == 200) {
+                    if (!host.equals(session.messengerHost)) {
+                        session.messengerHost = host;
+                    }
+                    return unwrap(r.json, session);
+                }
+                if (isRetryable(r.code)) {
+                    last = new ShadConfig.ShadException(kindForHttp(r.code),
+                            "HTTP " + r.code + " from " + host, String.valueOf(r.code));
+                    continue;
+                }
+                throw new ShadConfig.ShadException(kindForHttp(r.code),
+                        "HTTP " + r.code + ": " + truncate(r.text), String.valueOf(r.code));
+            } catch (IOException e) {
+                last = new ShadConfig.ShadException(ShadConfig.FailureKind.NETWORK,
+                        "transport error via " + host + ": " + e.getMessage(), null);
+            }
+        }
+        throw last != null ? last
+                : new ShadConfig.ShadException(ShadConfig.FailureKind.NETWORK, "no host available", null);
+    }
+
+    private static boolean isRetryable(int code) {
+        return code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
+    }
+
+    private static final class HttpResult {
+        final int code;
+        final JSONObject json;
+        final String text;
+
+        HttpResult(int code, JSONObject json, String text) {
+            this.code = code;
+            this.json = json;
+            this.text = text;
+        }
+    }
+
+    @NonNull
+    private static HttpResult postOnce(@NonNull String url, @NonNull byte[] body) throws IOException {
+        String currentUrl = url;
+        for (int redirects = 0; ; redirects++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            conn.setRequestProperty("Origin", "https://web.shad.ir");
+            conn.setRequestProperty("Referer", "https://web.shad.ir/");
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                            + "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
+            int code = conn.getResponseCode();
+            if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 3) {
+                String loc = conn.getHeaderField("Location");
+                drainQuietly(conn);
+                conn.disconnect();
+                if (loc == null) {
+                    return new HttpResult(code, null, "");
+                }
+                currentUrl = new URL(new URL(currentUrl), loc).toString();
+                continue;
+            }
+            String text;
+            try {
+                InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+                text = readAll(is);
+            } finally {
+                conn.disconnect();
+            }
+            JSONObject json = null;
+            try {
+                json = new JSONObject(text);
+            } catch (Exception ignore) {
+            }
+            return new HttpResult(code, json, text);
+        }
+    }
+
+    private static void drainQuietly(@NonNull HttpURLConnection conn) {
+        try {
+            InputStream is = conn.getErrorStream() != null ? conn.getErrorStream() : conn.getInputStream();
+            if (is != null) {
+                is.skip(8192);
+                is.close();
             }
         } catch (Exception ignore) {
         }
-        return sb.toString();
+    }
+
+    @NonNull
+    private static String readAll(@Nullable InputStream is) throws IOException {
+        if (is == null) {
+            return "";
+        }
+        try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toString("UTF-8");
+        }
+    }
+
+    /** Decrypt + merge a server response envelope. Throws typed errors on non-OK status. */
+    @NonNull
+    private static JSONObject unwrap(@Nullable JSONObject response, @NonNull ShadSession session)
+            throws ShadConfig.ShadException {
+        if (response == null) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "empty/non-JSON response", null);
+        }
+        checkStatus(response.optString("status", ""), response.optString("status_det", ""));
+
+        JSONObject result = new JSONObject();
+        overlayExcept(result, response, "data_enc", "status", "status_det");
+
+        String dataEnc = response.optString("data_enc", "");
+        if (TextUtils.isEmpty(dataEnc)) {
+            JSONObject data = response.optJSONObject("data");
+            if (data != null) {
+                overlay(result, data);
+            }
+            return result;
+        }
+
+        byte[] plain = decryptResponse(session, dataEnc);
+        JSONObject inner;
+        try {
+            inner = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "decrypted response is not JSON", null);
+        }
+        checkStatus(inner.optString("status", ""), inner.optString("status_det", ""));
+        overlay(result, inner);
+        return result;
+    }
+
+    private static void checkStatus(@Nullable String status, @Nullable String detail)
+            throws ShadConfig.ShadException {
+        if (TextUtils.isEmpty(status) || "OK".equals(status) || "SendCode".equals(status)) {
+            return;
+        }
+        String message = status + (!TextUtils.isEmpty(detail) ? ": " + detail : "");
+        throw new ShadConfig.ShadException(kindForStatus(status), message, status);
+    }
+
+    @NonNull
+    private static byte[] decryptResponse(@NonNull ShadSession session, @NonNull String dataEnc)
+            throws ShadConfig.ShadException {
+        List<byte[][]> tries = new ArrayList<>();
+
+        try {
+            byte[] primary = resolveEncryptionKey(session, false);
+            tries.add(new byte[][]{primary, resolveIv(session)});
+        } catch (Exception ignore) {
+        }
+        if (!TextUtils.isEmpty(session.tmpSession) && session.tmpSession.length() >= 32) {
+            tries.addAll(ShadWireCrypto.candidateKeyIvPairs(session.tmpSession));
+        }
+        if (!TextUtils.isEmpty(session.auth) && session.auth.length() >= 32) {
+            tries.addAll(ShadWireCrypto.candidateKeyIvPairs(session.auth));
+        }
+
+        Exception last = null;
+        for (byte[][] candidate : tries) {
+            try {
+                return ShadWireCrypto.decryptPayload(candidate[0], candidate[1], dataEnc);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
+                "response decryption failed: " + (last != null ? last.getMessage() : "no key candidates"), null);
+    }
+
+    @NonNull
+    public static ShadConfig.FailureKind kindForStatus(@NonNull String status) {
+        String s = status.toUpperCase();
+        if (s.contains("INVALID_AUTH") || s.contains("AUTH") || s.contains("UNAUTHORIZED") || s.contains("TOKEN")) {
+            return ShadConfig.FailureKind.AUTH_EXPIRED;
+        }
+        if (s.contains("FLOOD") || s.contains("RATE") || s.contains("LIMIT") || s.contains("TOO_MANY")) {
+            return ShadConfig.FailureKind.RATE_LIMIT;
+        }
+        if (s.contains("ERROR") || s.contains("FAIL") || s.contains("SERVER")) {
+            return ShadConfig.FailureKind.SERVER;
+        }
+        return ShadConfig.FailureKind.PROTOCOL;
+    }
+
+    @NonNull
+    public static ShadConfig.FailureKind kindForHttp(int code) {
+        if (code == 429) {
+            return ShadConfig.FailureKind.RATE_LIMIT;
+        }
+        if (code == 401) {
+            return ShadConfig.FailureKind.AUTH_EXPIRED;
+        }
+        if (code == 408) {
+            return ShadConfig.FailureKind.NETWORK;
+        }
+        if (code >= 500) {
+            return ShadConfig.FailureKind.SERVER;
+        }
+        return ShadConfig.FailureKind.PROTOCOL;
+    }
+
+    private static void overlay(@NonNull JSONObject dst, @NonNull JSONObject src) {
+        Iterator<String> it = src.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            try {
+                dst.put(k, src.get(k));
+            } catch (Exception ignore) {
+            }
+        }
+    }
+
+    private static void overlayExcept(@NonNull JSONObject dst, @NonNull JSONObject src, @NonNull String... except) {
+        Iterator<String> it = src.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            boolean skip = false;
+            for (String e : except) {
+                if (e.equals(k)) {
+                    skip = true;
+                    break;
+                }
+            }
+            if (skip) {
+                continue;
+            }
+            try {
+                dst.put(k, src.get(k));
+            } catch (Exception ignore) {
+            }
+        }
+    }
+
+    /** Find an array either at the top level or under "data". */
+    @Nullable
+    public static JSONArray findArray(@NonNull JSONObject resp, @NonNull String key) {
+        JSONArray arr = resp.optJSONArray(key);
+        if (arr != null) {
+            return arr;
+        }
+        JSONObject data = resp.optJSONObject("data");
+        return data != null ? data.optJSONArray(key) : null;
+    }
+
+    @NonNull
+    public static String truncate(@Nullable String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() > 300 ? s.substring(0, 300) : s;
     }
 }

@@ -1,37 +1,80 @@
-# xA Sh — Shad API documentation (as implemented)
+# xA Sh — Shad API documentation & capability matrix
 
-All networking is Shad HTTP API v6 over JSON (`ShadClient`). Base URL default:
-`https://shadmessenger2.iranlms.ir/` (overridable in `ShadConfig.setBaseUrl`); another
-documented DCS is `https://shgetdcmess.iranlms.ir/`. **These endpoints come from
-unofficial public Shad client libraries and are not an official guaranteed API — verify
-every call against a real account before relying on it.**
+xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
+The protocol below was reconstructed by cross-checking several independent
+public reference implementations (Python `shadism`, PHP
+`shad-serializer-laravel`, `HoseanRC/shad-api`, `ArseinShad`). Their crypto
+(`transformV6` Atbash decode, passphrase derivation, AES-256-CBC, zero IV)
+is byte-identical between the Python and PHP implementations, which is good
+evidence — but **no live Shad account was available in the build
+environment**, so nothing is "proven" until it is exercised on a real
+authorized account. Status classes:
 
-## Session fields
+- **VERIFIED** — cross-checked in ≥2 independent implementations with
+  byte-identical algorithms/schemas.
+- **DOCUMENTED-BUT-UNTESTED** — present in references, not yet run live.
+- **PARTIAL / UNKNOWN** — behavior unclear; implemented defensively or not at all.
 
-`auth`, `private_key`, `public_key`, `phone_number`, `user_guid`, `device_guid`,
-`user_agent`, `api_version` (6), `app_version` (1.05), `phone_code_hash`. Sensitive
-fields are stored encrypted (Android Keystore AES-GCM) in `ShadSession`.
+## Wire protocol (VERIFIED against references)
 
-## Methods used (`ShadConfig.Method`)
+- POST `https://{host}/`, JSON body. Hosts (failover list):
+  `shadmessenger60.ir`, `shadmessenger145`, `shadmessenger40`,
+  `shadmessenger23`, `shadmessenger57` (`*.iranlms.ir`).
+- Inner payload: `{"client":{"app_name":"Main","app_version":"4.4.26",
+  "platform":"Web","package":"web.shad.ir","lang_code":"fa"},
+  "method":"<rpc>","input":{...}}`, AES-256-CBC encrypted (IV = 16 zero
+  bytes, PKCS#7), base64 in `data_enc`.
+- Key derivation: passphrase = auth chars `[16:24][0:8][24:32][8:16]`,
+  digits +5 mod 10, lowercase letters +9; key = SHA-256(passphrase bytes).
+  Handshake uses a random 32-char `tmp_session` the same way.
+- Handshake envelope: `{"api_version":"6","tmp_session":...,"data_enc":...}`.
+- Authenticated envelope: `{"api_version":"6","auth":transformV6(auth),
+  "data_enc":...,"sign":RSA1024-PKCS1v15-SHA256(data_enc)}`
+  (fallback sign: `sha256_hex(data_enc + base64(key))`).
+- `transformV6` (decode_auth): digits `(13-d)%10`, uppercase
+  `(29-(U-65))%26`, lowercase `(32-(l-97))%26`.
+- Login: `sendCode{phone_number:"98"+subscriber, send_type:"SMS"}`
+  → `phone_code_hash`; RSA-1024 keypair, public key sent as
+  `transformV6(base64(X.509 SPKI))`; `signIn{phone_code, phone_number,
+  phone_code_hash, public_key}` → `auth` encrypted RSA-OAEP(SHA-1) +
+  `user.user_guid`; then `registerDevice{app_version:"WB_4.4.26",
+  device_hash:<26 digits>, device_model:"Chrome 153", is_multi_account:false,
+  lang_code:"fa", system_version:"Mac/iOS", token:"", token_type:"Web"}`.
 
-| Method | Where |
+## Capability matrix
+
+| Capability | Status |
 |---|---|
-| `requestCode` | `ShadAuth.requestCode` (phone → code) |
-| `signIn` | `ShadAuth.signIn` (code → session) |
-| `twoStepVerify` | `ShadAuth.twoStepVerify` |
-| `getUserInfo` | `ShadAuth.getSelf` |
-| `getChats` / `getHistory` | `ShadMessaging` |
-| `sendMessage` / `forwardMessage` / `deleteMessage` / `editMessage` | `ShadMessaging` (always on the conversation's own account) |
-| `searchMessages` | `ShadMessaging.search` |
-| `getUpdates` | `ShadUpdates` per-account polling (offset-based dedup, exponential backoff 1.5s→30s) |
-| `uploadFile` / `sendFile` / `downloadFile` | `ShadMedia` (multipart upload, progress callbacks) |
-| `getContacts` / `getGroups` / `getChannels` / `getMembers` / `getSessions` / `logout` / `registerDevice` / `getDCs` | constants reserved in `ShadConfig.Method` |
+| Wire crypto (transformV6, key derivation, AES-CBC, RSA sign/OAEP) | VERIFIED (docs-level, 2 impls byte-identical) |
+| Host failover (60/145/40/23/57) | DOCUMENTED-BUT-UNTESTED |
+| Login: sendCode → signIn → registerDevice | DOCUMENTED-BUT-UNTESTED (needs live account) |
+| Two-step passcode at login (`pass_key` on sendCode) | UNKNOWN — no reference implements OTP+password login; implemented as documented restart-with-pass_key flow, then a fresh code. Post-login RPCs exist: `setupTwoStepVerification`, `turnOffTwoStep`, `checkTwoStepPasscode` (documented, untested) |
+| sendMessage (text, reply_to_message_id, file_inline) | DOCUMENTED-BUT-UNTESTED |
+| forwardMessages, editMessage, deleteMessages (Global/Local), seenChats, sendChatActivity | DOCUMENTED-BUT-UNTESTED |
+| getChats / getMessages (sort=FromMax) / getUserInfo / updateProfile / searchGlobalObjects | DOCUMENTED-BUT-UNTESTED |
+| Media upload: requestSendFile → 128 KiB chunks to UploadFile.ashx (auth/file-id/access-hash-send/chunk-size/part-number/total-part) → access_hash_rec | DOCUMENTED-BUT-UNTESTED |
+| Media download: GET GetFile.ashx with auth/file-id/access-hash-rec/start-index/last-index | DOCUMENTED-BUT-UNTESTED (one reference uses InternFile.ashx variant) |
+| Updates: getChatsUpdates state polling, per-account loops, dedup, first-poll suppression, exponential backoff, stop on INVALID_AUTH | DOCUMENTED-BUT-UNTESTED |
+| Push notifications | NONE — Shad has no push channel in the references; xA Sh polls in-process and posts local notifications. Background-killed app = no notifications until reopened. |
+| Multiple accounts (dynamic local IDs, encrypted sessions at rest, restore on restart, per-account failure isolation) | Implemented locally (VERIFIED by local code inspection; live multi-account sync untested) |
+| Telegram proxy UI | REMOVED (DataSettingsActivity rows disabled; screen unreachable from UI) |
+| Telegram Stories | REMOVED (storiesEnabled=false, stories strip + FAB + hints hidden) |
+| Archives (Archive 1/2, cross-account, local-only) | Implemented locally |
+| Quick messages / quick replies (unlimited, local) | Implemented locally |
+| Digit normalization for displayed phone numbers | Implemented locally (message bodies preserved verbatim) |
+| Two-step credential vault | Implemented locally (Android Keystore AES-GCM; filled only on explicit tap during login) |
 
-## Adaptation points (must be verified live)
+## Honest limitations
 
-- `ShadClient.Serializer` — if the live servers expect an encrypted/serialized envelope
-  instead of plain JSON, plug it in here; nothing else changes.
-- `ShadAuth.parseLogin` — exact response field names for `auth`/`user_guid`/keys.
-- `ShadMedia.uploadFile/downloadFile` — exact multipart fields / download URL layout.
+- **No live test yet.** The whole Shad transport is built from reference
+  implementations. First real-account login may surface mismatches
+  (host, registerDevice fields, two-step behavior). Failures are surfaced
+  as typed errors (network / server / auth-expired / rate-limit / protocol),
+  never as fake success.
+- The app id is `com.xart.sh.manager`; the wire client identity follows the
+  Shad Web client (`Main/4.4.26/Web/web.shad.ir`) exactly as the references
+  send it, so the server sees a Web session.
+- Delivery/read state is only shown where the server actually reports it
+  (seen via `seenChats`); there is no simulated ticks system.
 
-Never-commit rule: no real tokens, private keys, passwords or session files in git.
+Support: Telegram **@idofss**.

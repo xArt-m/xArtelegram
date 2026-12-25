@@ -421,7 +421,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }
-        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+        if (!hasShadAccount()) {
             Intent intent = getIntent();
             boolean isProxy = false;
             if (intent != null && intent.getAction() != null) {
@@ -569,8 +569,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.memoryLeakFoundException);
 
         LiteMode.addOnPowerSaverAppliedListener(onPowerSaverCallback = this::onPowerSaver);
+        // xA Sh: restore live sync for every saved Shad account (per-account loops).
+        try {
+            for (org.telegram.messenger.shad.ShadAccount acc : org.telegram.messenger.shad.ShadAccountManager.getInstance(this).getAll()) {
+                if (acc.session.authenticated) {
+                    org.telegram.messenger.shad.ShadUpdates.getInstance().start(acc);
+                }
+            }
+        } catch (Exception ignore) {
+        }
         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
-            if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+            if (!hasShadAccount()) {
                 actionBarLayout.addFragmentToStack(getClientNotActivatedFragment());
             } else {
                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
@@ -1118,11 +1127,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         onUserLeaveHintListeners.remove(callback);
     }
 
-    private BaseFragment getClientNotActivatedFragment() {
-        if (LoginActivity.loadCurrentState(false, currentAccount).getInt("currentViewNum", 0) != 0) {
-            return new LoginActivity();
+    private boolean hasShadAccount() {
+        try {
+            return org.telegram.messenger.shad.ShadAccountManager.getInstance(this).size() > 0;
+        } catch (Exception e) {
+            return false;
         }
-        return new IntroActivity();
+    }
+
+    private BaseFragment getClientNotActivatedFragment() {
+        // xA Sh: there is no Telegram login. The first-run screen is the Shad login.
+        return new XArtLoginActivity();
     }
 
     public FireworksOverlay getFireworksOverlay() {
@@ -3362,7 +3377,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (!pushOpened && !isNew) {
             if (AndroidUtilities.isTablet()) {
-                if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                if (!hasShadAccount()) {
                     if (layersActionBarLayout.getFragmentStack().isEmpty()) {
                         layersActionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     }
@@ -3378,7 +3393,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             } else {
                 if (actionBarLayout.getFragmentStack().isEmpty()) {
-                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                    if (!hasShadAccount()) {
                         actionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     } else {
                         MainTabsActivity mainTabsActivity = new MainTabsActivity();
