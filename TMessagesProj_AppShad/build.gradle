@@ -27,27 +27,6 @@ android {
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
     }
 
-    sourceSets {
-        main {
-            java {
-                // Reuse only the isolated Shad adapter and its text helper; do not compile the
-                // rest of Telegram's app sources into xArt Sh.
-                srcDir '../TMessagesProj/src/main/java'
-                include 'com/xart/sh/manager/*.java'
-                include 'org/telegram/messenger/shad/*.java'
-                include 'org/telegram/messenger/utils/ShadTextUtils.java'
-            }
-        }
-        test {
-            java {
-                // Run the protocol-independent Shad test suite in this standalone app build too.
-                srcDir '../TMessagesProj/src/test/java'
-                include 'org/telegram/messenger/shad/*Test.java'
-                include 'org/telegram/messenger/utils/ShadTextUtilsTest.java'
-            }
-        }
-    }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -80,6 +59,30 @@ android {
         checkReleaseBuilds = false
         disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
     }
+}
+
+// Copy only the Shad sources into generated directories. Using file trees as Android source roots
+// would also pick up the entire Telegram Java tree and its unrelated dependencies.
+def shadSourcesDir = layout.buildDirectory.dir('generated/shad-sources')
+def shadTestsDir = layout.buildDirectory.dir('generated/shad-test-sources')
+def syncShadSources = tasks.register('syncShadSources', Sync) {
+    from(fileTree('../TMessagesProj/src/main/java') {
+        include 'org/telegram/messenger/shad/*.java'
+        include 'org/telegram/messenger/utils/ShadTextUtils.java'
+    })
+    into(shadSourcesDir)
+}
+def syncShadTests = tasks.register('syncShadTestSources', Sync) {
+    from(fileTree('../TMessagesProj/src/test/java') {
+        include 'org/telegram/messenger/shad/*Test.java'
+        include 'org/telegram/messenger/utils/ShadTextUtilsTest.java'
+    })
+    into(shadTestsDir)
+}
+android.sourceSets.main.java.srcDir(shadSourcesDir)
+android.sourceSets.test.java.srcDir(shadTestsDir)
+tasks.named('preBuild').configure {
+    dependsOn(syncShadSources, syncShadTests)
 }
 
 androidComponents {
