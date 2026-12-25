@@ -1,4 +1,4 @@
-# xA Sh 1.07 — Shad API documentation & capability matrix
+# xA Sh 2.0.0 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -95,3 +95,33 @@ Support: Telegram **@idofss**.
   is intercepted in `SendMessagesHelper` and executed on the owning Shad
   account (including file upload for media sends).
 - Statuses below remain honest: nothing is VERIFIED on a live account yet.
+
+## 2.0.0 root-cause fixes (from real-device errors)
+
+Real-device reports on 1.07: `ERROR GENERIC: INVALID INPUT` at the phone step and
+`sendCode failed: no phone_code_hash in server response`. Root causes found by
+diffing our transport against the maintained MAXRubika/shadism clients:
+
+1. **pass_key field omitted** from sendCode when no password was given yet.
+   MAXRubika always sends it (`null`). Fixed: always present.
+2. **SendPassKey response unhandled**: for two-step accounts the server answers
+   sendCode with application status `SendPassKey` (+ `hint_pass_key`) *before*
+   any code exists — there is intentionally no phone_code_hash. Fixed with a
+   dedicated `ShadAuth.SendCodeResult` model (never Telegram-shaped), typed
+   `PASSWORD_REQUIRED`, and the server hint is shown on Telegram's password page.
+3. **Passphrase transform**: ours was per-character-class; both maintained
+   clients use the naive `((c-'a'+9)%26)+'a'` over chunk-shuffled auth. Aligned
+   (per-class kept as a decrypt-probe candidate). Note the AES key is the
+   passphrase *bytes* (32) in all implementations — not a SHA-256 of it.
+4. **Malformed server JSON** (`"time":,`, `"size":,`) now sanitized like the
+   reference clients before parsing.
+5. **DC discovery implemented**: GET `https://shgetdcmess.iranlms.ir/` ->
+   `data.API` map + `default_api(s)` priority, cached 30 min, built-in hosts as
+   fallback (MAXRubika `Api.get_dcs` contract).
+6. signIn application statuses handled explicitly: `CodeIsInvalid`,
+   `CodeIsExpired`, `SendPassKey`.
+
+Still DOCUMENTED-BUT-UNTESTED on a live account from the build environment
+(no outbound route to iranlms.ir and no test account in the sandbox). The
+device-side error dialogs now surface the raw server status, so any remaining
+mismatch is diagnosable from the reported text alone.

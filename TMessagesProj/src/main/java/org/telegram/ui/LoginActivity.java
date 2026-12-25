@@ -1687,6 +1687,30 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         needFinishActivity(false, false, 0);
     }
 
+    private Bundle shadPasswordBundle(String phoneFormated, String phoneHash, String code) {
+        Bundle bundle = new Bundle();
+        if (phoneFormated != null) {
+            bundle.putString("phoneFormated", phoneFormated);
+        }
+        if (phoneHash != null) {
+            bundle.putString("phoneHash", phoneHash);
+        }
+        if (code != null) {
+            bundle.putString("code", code);
+        }
+        try {
+            if (shadSession != null && shadSession.passKeyHint != null && !shadSession.passKeyHint.isEmpty()) {
+                TL_account.Password pwd = new TL_account.Password();
+                pwd.hint = shadSession.passKeyHint;
+                SerializedData data = new SerializedData(pwd.getObjectSize());
+                pwd.serializeToStream(data);
+                bundle.putString("password", Utilities.bytesToHex(data.toByteArray()));
+            }
+        } catch (Exception ignore) {
+        }
+        return bundle;
+    }
+
     private TLRPC.TL_auth_sentCode shadFabricateSentCode() {
         TLRPC.TL_auth_sentCode sent = new TLRPC.TL_auth_sentCode();
         TLRPC.TL_auth_sentCodeTypeSms sms = new TLRPC.TL_auth_sentCodeTypeSms();
@@ -3272,8 +3296,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         if (err == null) {
                             fillNextCodeParams(params, shadFabricateSentCode());
                         } else if (org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
-                            Bundle bundle = new Bundle();
-                            bundle.putString("phoneFormated", shadPhone);
+                            Bundle bundle = shadPasswordBundle(shadPhone, null, null);
                             setPage(VIEW_PASSWORD, true, bundle, false);
                         } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
@@ -5340,20 +5363,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         showDoneButton(false, true);
                         destroyTimer();
                         destroyCodeTimer();
-                        Bundle bundle = new Bundle();
-                        bundle.putString("phoneFormated", requestPhone);
-                        bundle.putString("phoneHash", phoneHash);
-                        bundle.putString("code", code);
+                        Bundle bundle = shadPasswordBundle(requestPhone, phoneHash, code);
                         animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
                     } else if (err != null && org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         destroyTimer();
                         destroyCodeTimer();
-                        Bundle bundle = new Bundle();
-                        bundle.putString("phoneFormated", requestPhone);
-                        bundle.putString("phoneHash", phoneHash);
-                        bundle.putString("code", code);
+                        Bundle bundle = shadPasswordBundle(requestPhone, phoneHash, code);
                         animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
                     } else if (err != null && err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
                         nextPressed = false;

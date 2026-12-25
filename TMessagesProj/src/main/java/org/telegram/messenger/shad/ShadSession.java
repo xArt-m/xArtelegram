@@ -37,6 +37,7 @@ public final class ShadSession {
     public String ivHex;              // current IV (hex); empty = 16 zero bytes
     public String messengerHost;      // last healthy API host
     public String userGuid;
+    public String passKeyHint;        // two-step hint from server (non-sensitive, shown on login screen)
     public String deviceGuid;
     public String userAgent = "xA-Sh/" + ShadConfig.APP_VERSION;
     public int apiVersion = ShadConfig.API_VERSION;
@@ -72,6 +73,7 @@ public final class ShadSession {
             o.put("iv_hex", ivHex);
             o.put("messenger_host", messengerHost);
             o.put("user_guid", userGuid);
+            o.put("pass_key_hint", passKeyHint);
             o.put("device_guid", deviceGuid);
             o.put("user_agent", userAgent);
             o.put("api_version", apiVersion);
@@ -98,6 +100,7 @@ public final class ShadSession {
         s.ivHex = o.optString("iv_hex");
         s.messengerHost = o.optString("messenger_host");
         s.userGuid = o.optString("user_guid");
+        s.passKeyHint = o.optString("pass_key_hint");
         s.deviceGuid = o.optString("device_guid");
         s.userAgent = o.optString("user_agent", s.userAgent);
         s.apiVersion = o.optInt("api_version", ShadConfig.API_VERSION);

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0 (200)
+- Root-cause fix of the real-device login errors (INVALID INPUT / no phone_code_hash):
+  sendCode now always sends pass_key (null when absent), parses the real server
+  application status (SendPassKey -> password page with server hint, before any code),
+  deep-searches phone_code_hash/auth, and handles CodeIsInvalid/CodeIsExpired.
+- AES passphrase derivation aligned with the maintained Shad clients
+  (naive chunk-shuffle transform; passphrase bytes as key); decryption probes kept.
+- Server JSON sanitized for malformed "time":/,"size": numerics.
+- Real DC discovery via https://shgetdcmess.iranlms.ir/ with built-in fallback hosts.
+- Shad transport remains fully independent of Telegram proxy/MTProto settings.
+
+
 ## 1.07 (107)
 - Replaced the handmade login screen (1.06 black screen) with the original Telegram
   LoginActivity UI driven by a server-driven Shad state machine

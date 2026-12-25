@@ -74,12 +74,31 @@ public final class ShadWireCrypto {
     }
 
     /**
-     * Derive the AES-256 key bytes from a 32-character auth / tmp_session value.
-     * Auth alphabet is lowercase letters + digits; other characters are kept as-is
-     * (the PHP reference throws for them — unreachable for well-formed Shad auths).
+     * Passphrase derivation exactly as implemented by the maintained Python
+     * reference clients (shadism derive_passphrase == MAXRubika Cipher.passphrase):
+     * chunks [2][0][3][1], every char mapped via ((c - 'a' + 9) % 26) + 'a'.
+     * tmp_session is lowercase-only so this is unambiguous there; for server
+     * auths containing digits the per-class variant below is kept as a
+     * decryption-probe candidate.
      */
     @NonNull
     public static byte[] deriveAesKey(@NonNull String auth) {
+        if (auth.length() < 32) {
+            throw new IllegalArgumentException("auth/tmp_session must contain at least 32 characters");
+        }
+        String shuffled = auth.substring(16, 24) + auth.substring(0, 8)
+                + auth.substring(24, 32) + auth.substring(8, 16);
+        StringBuilder sb = new StringBuilder(32);
+        for (int i = 0; i < shuffled.length(); i++) {
+            char c = shuffled.charAt(i);
+            sb.append((char) ('a' + (((c - 'a') + 9) % 26 + 26) % 26));
+        }
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Per-character-class passphrase (digits +5, letters +9) — probe candidate only. */
+    @NonNull
+    public static byte[] derivePassphrasePerClass(@NonNull String auth) {
         if (auth.length() < 32) {
             throw new IllegalArgumentException("auth/tmp_session must contain at least 32 characters");
         }
@@ -193,12 +212,19 @@ public final class ShadWireCrypto {
         }
         out.add(new byte[][]{passphraseKey, zeroIv});
         out.add(new byte[][]{passphraseKey, asciiIv});
+        try {
+            byte[] perClass = derivePassphrasePerClass(tmpSession);
+            out.add(new byte[][]{perClass, zeroIv});
+            out.add(new byte[][]{sha256(perClass), zeroIv});
+        } catch (Exception ignore) {
+        }
         if (raw.length == 16 || raw.length == 24 || raw.length == 32) {
             out.add(new byte[][]{raw, zeroIv});
             out.add(new byte[][]{raw, asciiIv});
         }
         out.add(new byte[][]{sha, zeroIv});
         out.add(new byte[][]{sha, asciiIv});
+        out.add(new byte[][]{sha256(passphraseKey), zeroIv});
         return out;
     }
 

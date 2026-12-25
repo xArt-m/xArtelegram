@@ -106,6 +106,7 @@ public final class ShadConfig {
         AUTH_EXPIRED,
         RATE_LIMIT,
         PROTOCOL,
+        PASSWORD_REQUIRED,
         UNKNOWN
     }
 

@@ -152,6 +152,18 @@ public final class ShadClient {
     @NonNull
     private static byte[] resolveEncryptionKey(@NonNull ShadSession session, boolean handshake)
             throws ShadConfig.ShadException {
+        // Derive fresh every time, exactly like the reference clients: the AES
+        // key is the passphrase bytes of tmp_session (handshake) or auth
+        // (authenticated). A stored keyHex from an older derivation must never
+        // shadow this, or the server receives undecryptable payloads and
+        // answers INVALID INPUT.
+        try {
+            String basis = handshake ? session.tmpSession : session.auth;
+            if (basis != null && basis.length() >= 32) {
+                return ShadWireCrypto.deriveAesKey(basis);
+            }
+        } catch (Exception ignore) {
+        }
         if (!TextUtils.isEmpty(session.keyHex)) {
             try {
                 byte[] key = ShadWireCrypto.fromHex(session.keyHex);
@@ -186,9 +198,100 @@ public final class ShadClient {
         return ZERO_IV.clone();
     }
 
+    // ------------------------------------------------------------ DC discovery
+    // GET https://shgetdcmess.iranlms.ir/ -> {data:{API:{code:url}, default_api, default_apis}}
+    // (structure verified in the maintained MAXRubika client). Best-effort:
+    // any failure silently falls back to the built-in host list.
+    private static volatile List<String> discoveredCache;
+    private static volatile long discoveredAtMs;
+
+    @NonNull
+    private static List<String> discoveredHosts() {
+        List<String> cached = discoveredCache;
+        if (cached != null && System.currentTimeMillis() - discoveredAtMs < 30 * 60 * 1000L) {
+            return cached;
+        }
+        synchronized (ShadClient.class) {
+            cached = discoveredCache;
+            if (cached != null && System.currentTimeMillis() - discoveredAtMs < 30 * 60 * 1000L) {
+                return cached;
+            }
+            List<String> hosts = fetchDiscoveredHosts();
+            discoveredCache = hosts;
+            discoveredAtMs = System.currentTimeMillis();
+            return hosts;
+        }
+    }
+
+    @NonNull
+    private static List<String> fetchDiscoveredHosts() {
+        List<String> out = new ArrayList<>();
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://shgetdcmess.iranlms.ir/").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                            + "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return out;
+            }
+            String text = readAll(conn.getInputStream());
+            JSONObject root = new JSONObject(text);
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) {
+                return out;
+            }
+            JSONObject api = data.optJSONObject("API");
+            if (api == null) {
+                return out;
+            }
+            LinkedHashSet<String> ordered = new LinkedHashSet<>();
+            String def = data.optString("default_api", "");
+            if (!def.isEmpty()) {
+                addDiscoveredHost(ordered, api.optString(def, ""));
+            }
+            JSONArray defs = data.optJSONArray("default_apis");
+            if (defs != null) {
+                for (int i = 0; i < defs.length(); i++) {
+                    addDiscoveredHost(ordered, api.optString(defs.optString(i, ""), ""));
+                }
+            }
+            Iterator<String> it = api.keys();
+            while (it.hasNext()) {
+                addDiscoveredHost(ordered, api.optString(it.next(), ""));
+            }
+            out.addAll(ordered);
+        } catch (Exception ignore) {
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+        return out;
+    }
+
+    private static void addDiscoveredHost(@NonNull Set<String> into, @Nullable String url) {
+        if (TextUtils.isEmpty(url)) {
+            return;
+        }
+        try {
+            String host = new URL(url).getHost();
+            if (!TextUtils.isEmpty(host)) {
+                into.add(host);
+            }
+        } catch (Exception ignore) {
+        }
+    }
+
     @NonNull
     private static List<String> candidateHosts(@NonNull ShadSession session) {
         Set<String> hosts = new LinkedHashSet<>();
+        hosts.addAll(discoveredHosts());
         hosts.add(ShadConfig.getHost());
         if (!TextUtils.isEmpty(session.messengerHost)) {
             hosts.add(session.messengerHost);
@@ -343,7 +446,12 @@ public final class ShadClient {
         byte[] plain = decryptResponse(session, dataEnc);
         JSONObject inner;
         try {
-            inner = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            String text = new String(plain, StandardCharsets.UTF_8);
+            // The server occasionally emits `"time":,` / `"size":,` — the
+            // reference clients regex-fix these before JSON parsing.
+            text = text.replaceAll("\"time\"\\s*:\\s*,", "\"time\":0,");
+            text = text.replaceAll("\"size\"\\s*:\\s*,", "\"size\":0,");
+            inner = new JSONObject(text);
         } catch (Exception e) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "decrypted response is not JSON", null);
         }

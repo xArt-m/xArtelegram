@@ -33,6 +33,7 @@ import androidx.annotation.Nullable;
 import org.json.JSONObject;
 
 import java.security.SecureRandom;
+import java.util.Iterator;
 
 public final class ShadAuth {
 
@@ -102,9 +103,41 @@ public final class ShadAuth {
         return requestCode(context, session, phone, null);
     }
 
+    /**
+     * Parsed sendCode result, mirroring the real server contract (as used by
+     * the maintained MAXRubika client): the application status lives in
+     * data.status and can be "OK" (code sent, phone_code_hash present) or
+     * "SendPassKey" (two-step password required BEFORE any code is sent,
+     * with an optional hint_pass_key). It is never assumed to look like a
+     * Telegram auth.sentCode.
+     */
+    public static final class SendCodeResult {
+        public boolean passKeyRequired;
+        public String hintPassKey = "";
+        public String phoneCodeHash = "";
+        public String sendType = "";
+        public String appStatus = "";
+    }
+
     @NonNull
-    public static ShadSession requestCode(@NonNull Context context, @NonNull ShadSession session,
-                                          @NonNull String phone, @Nullable String passKey)
+    public static SendCodeResult parseSendCodeResponse(@NonNull JSONObject resp) {
+        SendCodeResult r = new SendCodeResult();
+        JSONObject data = resp.optJSONObject("data");
+        JSONObject src = data != null ? data : resp;
+        r.appStatus = src.optString("status", resp.optString("status", ""));
+        if ("SendPassKey".equals(r.appStatus) || "SendPassword".equals(r.appStatus)) {
+            r.passKeyRequired = true;
+            r.hintPassKey = firstNonEmpty(src.optString("hint_pass_key", ""), src.optString("hint", ""));
+            return r;
+        }
+        r.phoneCodeHash = deepFindString(resp, "phone_code_hash");
+        r.sendType = firstNonEmpty(deepFindString(resp, "send_type"), src.optString("send_type", ""));
+        return r;
+    }
+
+    @NonNull
+    public static SendCodeResult requestCodeEx(@NonNull Context context, @NonNull ShadSession session,
+                                               @NonNull String phone, @Nullable String passKey)
             throws ShadConfig.ShadException {
         session.phoneNumber = toInternationalDigits(phone);
         beginHandshake(session);
@@ -112,23 +145,95 @@ public final class ShadAuth {
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", session.phoneNumber);
+            // The maintained Shad clients always send pass_key (null when the
+            // account has no two-step password / not provided yet). Omitting
+            // the field is rejected by the server as INVALID INPUT.
+            input.put("pass_key", passKey != null ? passKey : JSONObject.NULL);
             input.put("send_type", "SMS");
-            if (!TextUtils.isEmpty(passKey)) {
-                input.put("pass_key", passKey);
-            }
         } catch (Exception e) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad sendCode input", null);
         }
 
         JSONObject resp = ShadClient.handshakeRequest(ShadConfig.Method.SEND_CODE, input, session);
-        String hash = extractPhoneCodeHash(resp);
-        if (TextUtils.isEmpty(hash)) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                    "sendCode failed: no phone_code_hash in server response", null);
+        SendCodeResult result = parseSendCodeResponse(resp);
+        if (result.passKeyRequired) {
+            session.passKeyHint = result.hintPassKey;
+            saveQuietly(context, session);
+            return result;
         }
-        session.phoneCodeHash = hash;
+        if (TextUtils.isEmpty(result.phoneCodeHash)) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
+                    "sendCode failed: no phone_code_hash in server response (keys: "
+                            + ShadClient.truncate(topLevelKeys(resp)) + ")", result.appStatus);
+        }
+        session.passKeyHint = null;
+        session.phoneCodeHash = result.phoneCodeHash;
         saveQuietly(context, session);
+        return result;
+    }
+
+    @NonNull
+    public static ShadSession requestCode(@NonNull Context context, @NonNull ShadSession session,
+                                          @NonNull String phone, @Nullable String passKey)
+            throws ShadConfig.ShadException {
+        SendCodeResult result = requestCodeEx(context, session, phone, passKey);
+        if (result.passKeyRequired) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PASSWORD_REQUIRED,
+                    "two-step passcode required", "SendPassKey");
+        }
         return session;
+    }
+
+    private static String firstNonEmpty(@NonNull String a, @NonNull String b) {
+        return !TextUtils.isEmpty(a) ? a : b;
+    }
+
+    /** Bounded recursive search for a string field anywhere in the response tree. */
+    @Nullable
+    public static String deepFindString(@Nullable JSONObject obj, @NonNull String key) {
+        return deepFind(obj, key, 0);
+    }
+
+    @Nullable
+    private static String deepFind(@Nullable Object node, @NonNull String key, int depth) {
+        if (node == null || depth > 6) {
+            return null;
+        }
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            String v = o.optString(key, "");
+            if (!v.isEmpty() && !"null".equals(v)) {
+                return v;
+            }
+            Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String found = deepFind(o.opt(it.next()), key, depth + 1);
+                if (found != null) {
+                    return found;
+                }
+            }
+        } else if (node instanceof org.json.JSONArray) {
+            org.json.JSONArray a = (org.json.JSONArray) node;
+            for (int i = 0; i < a.length(); i++) {
+                String found = deepFind(a.opt(i), key, depth + 1);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String topLevelKeys(@NonNull JSONObject o) {
+        StringBuilder sb = new StringBuilder();
+        Iterator<String> it = o.keys();
+        while (it.hasNext()) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(it.next());
+        }
+        return sb.toString();
     }
 
     /**
@@ -160,6 +265,22 @@ public final class ShadAuth {
             throw e;
         }
 
+        // Application-level status lives in data.status (see MAXRubika start flow):
+        // SendPassKey -> password required first; CodeIsInvalid / CodeIsExpired
+        // are reported without an auth token.
+        JSONObject dataObj = resp.optJSONObject("data");
+        String appStatus = dataObj != null ? dataObj.optString("status", "") : resp.optString("status", "");
+        if ("SendPassKey".equals(appStatus) || "SendPassword".equals(appStatus)) {
+            session.passKeyHint = dataObj != null
+                    ? firstNonEmpty(dataObj.optString("hint_pass_key", ""), dataObj.optString("hint", "")) : "";
+            return session; // unauthenticated: passcode step required
+        }
+        if ("CodeIsInvalid".equals(appStatus)) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "invalid code", "CodeIsInvalid");
+        }
+        if ("CodeIsExpired".equals(appStatus)) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "code expired", "CodeIsExpired");
+        }
         String authRaw = extractAuth(resp);
         if (TextUtils.isEmpty(authRaw)) {
             return session; // no auth returned (e.g. two-step required)
@@ -211,46 +332,18 @@ public final class ShadAuth {
      * handshake with sendCode{pass_key=password}. The server then expects a
      * fresh code, so the returned session is NOT authenticated yet and carries
      * the new phone_code_hash; the UI must collect the new code and signIn again.
+     * If the server still answers SendPassKey the password was wrong
+     * (InvalidPassKey in the maintained Shad clients).
      */
-    @NonNull
     public static ShadSession twoStepVerify(@NonNull Context context, @NonNull ShadSession session, @NonNull String password)
             throws ShadConfig.ShadException {
         if (TextUtils.isEmpty(session.phoneNumber)) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "phone number missing", null);
         }
-        // Fresh tmp session + key; keep the existing RSA pair for the following signIn.
-        String keepPriv = session.privateKey;
-        String keepPub = session.publicKey;
-        beginHandshake(session);
-        session.privateKey = keepPriv;
-        session.publicKey = keepPub;
-        if (TextUtils.isEmpty(session.privateKey) || TextUtils.isEmpty(session.publicKey)) {
-            String[] keys;
-            try {
-                keys = ShadWireCrypto.generateRsaKeys();
-            } catch (Exception e) {
-                throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                        "RSA key generation failed: " + e.getMessage(), null);
-            }
-            session.publicKey = keys[0];
-            session.privateKey = keys[1];
+        SendCodeResult result = requestCodeEx(context, session, session.phoneNumber, password);
+        if (result.passKeyRequired) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "invalid passcode", "InvalidPassKey");
         }
-
-        JSONObject input = new JSONObject();
-        try {
-            input.put("phone_number", session.phoneNumber);
-            input.put("send_type", "SMS");
-            input.put("pass_key", password);
-        } catch (Exception e) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad sendCode input", null);
-        }
-        JSONObject resp = ShadClient.handshakeRequest(ShadConfig.Method.SEND_CODE, input, session);
-        String hash = extractPhoneCodeHash(resp);
-        if (TextUtils.isEmpty(hash)) {
-            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
-                    "sendCode with pass_key failed: no phone_code_hash in response", null);
-        }
-        session.phoneCodeHash = hash;
         session.auth = "";
         session.decodeAuth = "";
         session.authenticated = false;
@@ -323,6 +416,9 @@ public final class ShadAuth {
         if (e == null) {
             return false;
         }
+        if (e.kind == ShadConfig.FailureKind.PASSWORD_REQUIRED) {
+            return true;
+        }
         String st = e.serverStatus != null ? e.serverStatus : "";
         String msg = e.getMessage() != null ? e.getMessage() : "";
         String all = (st + " " + msg).toUpperCase();
@@ -339,25 +435,13 @@ public final class ShadAuth {
     }
 
     private static String extractPhoneCodeHash(@NonNull JSONObject resp) {
-        String hash = resp.optString("phone_code_hash", "");
-        if (hash.isEmpty()) {
-            JSONObject data = resp.optJSONObject("data");
-            if (data != null) {
-                hash = data.optString("phone_code_hash", "");
-            }
-        }
-        return hash;
+        String hash = deepFindString(resp, "phone_code_hash");
+        return hash != null ? hash : "";
     }
 
     private static String extractAuth(@NonNull JSONObject resp) {
-        String auth = resp.optString("auth", "");
-        if (auth.isEmpty()) {
-            JSONObject data = resp.optJSONObject("data");
-            if (data != null) {
-                auth = data.optString("auth", "");
-            }
-        }
-        return auth;
+        String auth = deepFindString(resp, "auth");
+        return auth != null ? auth : "";
     }
 
     private static String extractUserGuid(@NonNull JSONObject resp) {
