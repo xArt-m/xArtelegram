@@ -10,7 +10,7 @@ on:
       - 'TMessagesProj/src/test/java/org/telegram/messenger/utils/ShadTextUtilsTest.java'
       - '.github/workflows/build-xartsh.yml'
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -54,8 +54,22 @@ jobs:
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | grep -E '^package:|^application-label:'
           sha256sum "$apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: xartsh-debug-apk
-          path: TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk
-          if-no-files-found: error
+      - name: Create or update draft release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk='TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk'
+          short_sha="${GITHUB_SHA:0:7}"
+          tag="xartsh-1.05-build-${short_sha}"
+          title="xArt Sh 1.05 debug build (${short_sha})"
+          notes='Debug-signed APK for development and testing; not a production or Play Store signing build. Package: com.xart.sh.manager. Version: 1.05 (105). Shad API behavior is based on public community reverse-engineered references and has not been live-verified.'
+          if gh release view "$tag" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
+            is_draft="$(gh release view "$tag" --json isDraft --jq '.isDraft')"
+            if [ "$is_draft" != 'true' ]; then
+              echo "::error::Refusing to overwrite the published release $tag"
+              exit 1
+            fi
+            gh release upload "$tag" "$apk" --clobber
+          else
+            gh release create "$tag" "$apk" --draft --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          fi

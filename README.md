@@ -63,4 +63,4 @@ cd TMessagesProj_AppShad
 ../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug
 ```
 
-The debug-signed APK is `TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk`. It is for development/testing, not a Play Store release. The **Build xArt Sh APK** GitHub Actions workflow also runs the Shad unit tests and uploads this APK. Shad API behavior comes from public community reverse-engineered references and has not been live-verified; see `SHAD_API_STATUS_FA.md` and `THIRD_PARTY_NOTICES.md`.
+The debug-signed APK is `TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk`. It is for development/testing, not a Play Store release. The **Build xArt Sh APK** GitHub Actions workflow runs the Shad unit tests and creates a draft GitHub Release with this APK. Shad API behavior comes from public community reverse-engineered references and has not been live-verified; see `SHAD_API_STATUS_FA.md` and `THIRD_PARTY_NOTICES.md`.

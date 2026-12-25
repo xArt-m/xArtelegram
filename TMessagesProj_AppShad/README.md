@@ -16,4 +16,4 @@ No Telegram API ID/hash, Firebase configuration, signing keystore, or native dep
 build/outputs/apk/debug/xArtSh-debug.apk
 ```
 
-It is debug-signed for development/testing, not a Play Store release. A GitHub Actions workflow is available at **Actions → Build xArt Sh APK** and uploads the APK as an artifact.
+It is debug-signed for development/testing, not a Play Store release. The **Build xArt Sh APK** GitHub Actions workflow runs the Shad unit tests and creates a draft GitHub Release containing this APK.
