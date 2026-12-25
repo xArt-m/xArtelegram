@@ -758,7 +758,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         final ShadAccount account = accountForDialog(dialogId);
         final String guid = guidForDialog(dialogId);
         final String shadId = shadMsgIdForSynth(dialogId, messageObject.getId());
-        String newText = messageObject.editingMessage;
+        String newText = messageObject.editingMessage != null ? messageObject.editingMessage.toString() : null;
         if (newText == null && params != null) {
             newText = params.get("message");
         }
