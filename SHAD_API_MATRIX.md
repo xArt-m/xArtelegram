@@ -6,7 +6,13 @@ reference client implementations listed below (source-level), implemented in
 Shad service with a real account from xArt Sh itself. Nothing is marked
 live-tested yet: this sandbox has no Android SDK, no device, and no Shad
 credentials (see the migration document). Wire protocol details were taken
-from the reference implementations, never invented.
+from the reference implementations, never invented. The envelope/crypto/
+signIn-key transform were re-checked line-by-line against the reference
+`client/core/cipher.py` + `client/base/request.py` (2026-12-25) and match.
+Compilation and full APK assembly are CI-verified for the bridge commits
+(GitHub Actions run 51766162572, success); live account testing is still
+outstanding and is the only thing separating SUPPORTED_BUT_UNTESTED from
+SUPPORTED_AND_TESTED.
 
 ## Transport and discovery (verified from reference source)
 
@@ -44,20 +50,24 @@ round-trip): `decodeAuth("abcdefghijklmnopqrstuvwxyzabcdef") =
 | Receive updates (poll) | `getChatsUpdates` `{state}`, `getMessagesUpdates` `{object_guid, state}` | HTTPS | signed | client methods exist; engine polls `getChats` + per-chat `getMessages` | Yes | No |
 | Receive updates (WS) | WebSocket handshake (above) | WSS socket from DC discovery | auth | NOT_IMPLEMENTED | Reference only | No |
 | Send text | `sendMessage` `{object_guid, text, reply_to_message_id?, rnd}` | HTTPS | signed | `sendTextMessage` | Yes | No |
-| Reply | `sendMessage` with `reply_to_message_id` | HTTPS | signed | wired in client; UI bridge pending | Yes | No |
+| Reply | `sendMessage` with `reply_to_message_id` | HTTPS | signed | `ShadUiBridge.trySendMessage` (composer reply quoted locally) | Yes | No |
 | Edit | `editMessage` `{object_guid, message_id, text}` | HTTPS | signed | `editMessage` | Yes | No |
 | Delete | `deleteMessages` `{object_guid, message_ids[], type: Global\|Local\|Scheduled}` | HTTPS | signed | `deleteMessages` | Yes | No |
 | Forward | `forwardMessages` `{from_object_guid, to_object_guid, message_ids[], drop_author}` | HTTPS | signed | `forwardMessages` | Yes | No |
 | Pin/Unpin | `setPinMessage` `{object_guid, message_id, action: Pin\|Unpin}` | HTTPS | signed | `setPinMessage` | Yes | No |
-| Reactions add/remove | `actionOnMessageReaction` `{object_guid, message_id, reaction_id, action: Add\|Remove}` | HTTPS | signed | `actionOnMessageReaction` (UI must update only after server OK) | Yes | No |
+| Reactions add/remove | `actionOnMessageReaction` `{object_guid, message_id, reaction_id, action: Add\|Remove}` | HTTPS | signed | `ShadUiBridge.trySendReaction`: emoji↔reaction_id learned only from server responses; UI refreshed only after server OK, optimistic toggle reverted on failure/unknown mapping | Yes | No |
 | Mark seen | `seenChats` `{seen_list: {guid: message_id}}` | HTTPS | signed | `markSeen` | Yes | No |
-| Image/video/voice/file send | `requestSendFile` + chunk upload, then the corresponding send method with `file_inline` | HTTPS | signed | `uploadFile` done; per-type send methods PARTIALLY implemented (file object produced; UI attach bridge pending) | Yes (upload protocol) | No |
+| Image/video/voice/file send | `requestSendFile` + chunk upload, then `sendMessage` with `file_inline` | HTTPS | signed | `ShadUiBridge`: local attach files uploaded then sent with `file_inline`; unsupported types (polls/location/games/stories) are dropped, never simulated | Yes (upload protocol) | No |
 | Media download | `GetFile.ashx` ranged POST (above) | `shstorage{dc}` HTTPS | auth header | `downloadFile` | Yes | No |
 | Profile image | file object from profile/chat info + `GetFile.ashx` | HTTPS | auth header | PARTIALLY (download primitive ready) | Partial | No |
 | Contacts | `getContacts`, `getContactsLastOnline` | HTTPS | signed | NOT_IMPLEMENTED in xArt Sh UI | Reference only | No |
 | Device registration | `registerDevice` (device-info input built by reference client) | HTTPS | signed | NOT_IMPLEMENTED in xArt Sh | Reference only | No |
-| Notifications / push | no Shad push channel verified in reference clients; engine polls in-process | — | — | NOT_IMPLEMENTED (no background claim made) | No | No |
+| Notifications / push | no Shad push channel verified in reference clients; engine polls in-process | — | — | In-process Android notifications implemented (`ShadUiBridge.maybeNotify`: sender, preview, owning-account label, tap opens the correct conversation). True background push NOT_IMPLEMENTED (no background claim made) | No | No |
 | Privacy/security settings | reference exposes settings methods (general/privacy/security docs) | HTTPS | signed | NOT_IMPLEMENTED in xArt Sh | Reference only | No |
+| Unified inbox (UI) | — (local merge of all accounts) | — | — | `ShadUiBridge` seeds synthetic TLRPC dialogs/messages into Telegram storage/cache; `DialogsActivity` shows one merged list sorted by latest activity, opening/replying routes to the owning account | — | No |
+| Archive 1 / Archive 2 (local) | — (local metadata only) | — | — | `UnifiedInboxController` + DialogsActivity preview/action-mode items + folder-2 screen; never deletes server conversations | — | No |
+| Phone normalization + templates (UI) | — | — | — | Display text normalized (Persian/Arabic digits, pattern-validated; server/original text preserved in Shad DB); message menu copy + phone templates (preview in composer before send); composer long-press general templates; CRUD/duplicate/reorder/enable in `ShadQuickUi` | — | No |
+| Account manager (UI) | — | — | — | `ShadLoginActivity` accounts section: add (real login), reconnect/sync, remove (session + local data + synthetic dialogs purged); dynamic registry, no account cap in the Shad layer | — | No |
 
 ## Explicitly unsupported (removed from the product surface)
 
