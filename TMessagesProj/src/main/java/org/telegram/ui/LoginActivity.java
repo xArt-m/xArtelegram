@@ -1744,7 +1744,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             return getString("XArtShadServerError", R.string.XArtShadServerError);
         }
         if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL_MISMATCH) {
-            return getString("XArtShadProtocolError", R.string.XArtShadProtocolError);
+            // msg carries only safe diagnostics (field names, lengths,
+            // algorithm/outcome names, status strings) — never secrets.
+            return getString("XArtShadProtocolError", R.string.XArtShadProtocolError) + "\n(" + msg + ")";
         }
         return getString("ErrorOccurred", R.string.ErrorOccurred) + "\n" + msg;
     }

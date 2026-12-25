@@ -22,7 +22,7 @@ public final class ShadConfig {
     public static final int API_VERSION = 6;
 
     /** Application version reported in diagnostics (not the wire client meta). */
-    public static final String APP_VERSION = "2.1.0";
+    public static final String APP_VERSION = "2.1.1";
 
     /**
      * Client meta profile sent inside every encrypted payload. Both inspected

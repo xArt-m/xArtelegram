@@ -1,4 +1,4 @@
-# xA Sh 2.1.0 — Shad API documentation & capability matrix
+# xA Sh 2.1.1 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -179,3 +179,15 @@ Still DOCUMENTED-BUT-UNTESTED live from the build environment (no route to
 iranlms.ir, no test account): the 2.1.0 device test must confirm login + the
 newly wired operations. Nothing above is marked VERIFIED beyond reference-level
 cross-checking.
+
+## 2.1.1 hotfix — post-signIn auth decrypt diagnostics
+
+Device test of 2.1.0: sendCode OK, signIn accepted by the server (the PEM
+`public_key` fix eliminated INVALID INPUT), but the client then failed with
+PROTOCOL_MISMATCH while extracting/decrypting the returned `auth`. 2.1.1 adds
+`ShadDiagnostics` (stage, method, host, HTTP code, content type, response
+length, outer/inner JSON field NAMES, status/status_det, data_enc/auth
+lengths, decrypt attempt outcomes by algorithm name — never any secret
+values), expands decrypt candidates (lenient base64, transformV6, hex;
+OAEP-SHA1 primary + OAEP-SHA256 + PKCS1 probes) and shows the safe summary in
+the login error dialog. Live login success still requires the device test.

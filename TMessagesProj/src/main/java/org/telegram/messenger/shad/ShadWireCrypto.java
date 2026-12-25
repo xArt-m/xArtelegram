@@ -28,6 +28,7 @@ package org.telegram.messenger.shad;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
@@ -43,6 +44,9 @@ import java.util.List;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.MGF1ParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class ShadWireCrypto {
@@ -176,6 +180,72 @@ public final class ShadWireCrypto {
         cipher.init(Cipher.DECRYPT_MODE, key);
         byte[] decrypted = cipher.doFinal(Base64.decode(dataB64, Base64.DEFAULT));
         return new String(decrypted, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Lenient base64 decode for server-provided ciphertexts: drops
+     * whitespace/other noise, translates the URL-safe alphabet to standard
+     * and restores padding. (Android Base64.DEFAULT rejects '-'/'_' and
+     * missing padding handling differs from the reference clients.)
+     */
+    @NonNull
+    public static byte[] decodeBase64Lenient(@Nullable String value) {
+        if (value == null) {
+            return new byte[0];
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '-') {
+                sb.append('+');
+            } else if (c == '_') {
+                sb.append('/');
+            } else if (c == '+' || c == '/' || c == '=' || (c >= 'A' && c <= 'Z')
+                    || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                sb.append(c);
+            }
+        }
+        String s = sb.toString();
+        int mod = s.length() % 4;
+        if (mod == 2) {
+            s += "==";
+        } else if (mod == 3) {
+            s += "=";
+        } else if (mod == 1) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return Base64.decode(s, Base64.DEFAULT);
+    }
+
+    /** RSA-OAEP decrypt with explicit OAEP/MGF1 digests (probe variants). */
+    @NonNull
+    public static byte[] decryptRsaOaepSpec(@NonNull String privateKeyPem, @NonNull byte[] ciphertext,
+                                            @NonNull String oaepDigest, @NonNull String mgfDigest) throws Exception {
+        PrivateKey key = parsePrivateKey(privateKeyPem);
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new OAEPParameterSpec(oaepDigest, "MGF1",
+                new MGF1ParameterSpec(mgfDigest), PSource.PSpecified.DEFAULT));
+        return cipher.doFinal(ciphertext);
+    }
+
+    /** RSA PKCS#1 v1.5 decrypt (probe variant). */
+    @NonNull
+    public static byte[] decryptRsaPkcs1(@NonNull String privateKeyPem, @NonNull byte[] ciphertext) throws Exception {
+        PrivateKey key = parsePrivateKey(privateKeyPem);
+        Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        cipher.init(Cipher.DECRYPT_MODE, key);
+        return cipher.doFinal(ciphertext);
+    }
+
+    /** Diagnostic only: "ok" or the simple name of the parse failure. Never returns key material. */
+    @NonNull
+    public static String parsePrivateKeyErrorName(@Nullable String privateKeyPem) {
+        try {
+            parsePrivateKey(privateKeyPem != null ? privateKeyPem : "");
+            return "ok";
+        } catch (Exception e) {
+            return e.getClass().getSimpleName();
+        }
     }
 
     @NonNull

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.1 (203)
+- Hotfix after 2.1.0 device test: server now accepts signIn (PEM public-key fix
+  confirmed working — INVALID INPUT gone), but auth-token decrypt/extract failed
+  locally with PROTOCOL_MISMATCH. Added safe protocol diagnostics
+  (ShadDiagnostics: stage/method/host/HTTP/content-type/field NAMES/lengths/
+  statuses/algorithm attempt outcomes — never phone/code/token/key values),
+  surfaced in the error dialog and files/shad_diagnostics.log.
+- Auth extraction: all String-typed "auth" values (no coercion of null/object).
+- Auth decrypt candidates: OAEP-SHA1/MGF1-SHA1 (reference primary),
+  OAEP-SHA256 variants, PKCS1v15; inputs: lenient base64 (URL-safe/padding
+  tolerant), transformV6, hex. Acceptance requires valid padding + printable
+  token plaintext. Still never a fake login.
+
 ## 2.1.0 (202)
 - **signIn root-cause fix:** `public_key` is now `transformV6(base64(PEM public key))`
   exactly like both maintained Shad reference clients. xA Sh ≤2.0.1 sent

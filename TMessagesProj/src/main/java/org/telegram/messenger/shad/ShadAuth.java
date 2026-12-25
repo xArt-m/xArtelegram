@@ -292,8 +292,12 @@ public final class ShadAuth {
         if ("CodeIsExpired".equals(appStatus)) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.CODE_EXPIRED, "code expired", "CodeIsExpired");
         }
-        String authRaw = extractAuth(resp);
-        if (TextUtils.isEmpty(authRaw)) {
+        java.util.List<String> authValues = extractAuthValues(resp);
+        ShadDiagnostics.log("signIn", "appStatus=" + appStatus + " authValues=" + authValues.size()
+                + " authLens=" + lensOf(authValues) + " pubKeyLen="
+                + (session.publicKey != null ? session.publicKey.length() : 0)
+                + " " + ShadDiagnostics.keysSummary());
+        if (authValues.isEmpty()) {
             // No auth token and no recognised two-step status above: the
             // server response does not match the documented signIn contract.
             // Never report a fake success — surface a protocol mismatch.
@@ -303,19 +307,21 @@ public final class ShadAuth {
                 return session; // unauthenticated: passcode step required
             }
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL_MISMATCH,
-                    "signIn returned no auth token (status: " + appStatus + ")", appStatus);
+                    "signIn returned no auth token (status: " + appStatus + "); "
+                            + ShadDiagnostics.keysSummary(), appStatus);
         }
-        finalizeLogin(context, session, authRaw, extractUserGuid(resp));
+        finalizeLogin(context, session, authValues, extractUserGuid(resp));
         return session;
     }
 
     private static void finalizeLogin(@NonNull Context context, @NonNull ShadSession session,
-                                      @NonNull String authRaw, @Nullable String userGuid)
+                                      @NonNull java.util.List<String> authValues, @Nullable String userGuid)
             throws ShadConfig.ShadException {
-        String decryptedAuth = tryDecryptAuth(session.privateKey, authRaw);
+        StringBuilder decryptSummary = new StringBuilder();
+        String decryptedAuth = tryDecryptAuth(session.privateKey, authValues, decryptSummary);
         if (decryptedAuth == null) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL_MISMATCH,
-                    "auth decryption failed (RSA-OAEP variants exhausted)", null);
+                    "auth decryption failed; " + decryptSummary.toString(), null);
         }
         session.auth = decryptedAuth;
         session.decodeAuth = ShadWireCrypto.transformV6(decryptedAuth);
@@ -332,7 +338,9 @@ public final class ShadAuth {
         // INVALID_AUTH are tolerated (transient), an auth error means dead session.
         try {
             ShadClient.request(ShadConfig.Method.REGISTER_DEVICE, deviceInput(), session);
+            ShadDiagnostics.log("registerDevice", "result=OK " + ShadDiagnostics.keysSummary());
         } catch (ShadConfig.ShadException e) {
+            ShadDiagnostics.log("registerDevice", "result=FAIL kind=" + e.kind + " status=" + e.serverStatus);
             if (e.isAuthExpired()) {
                 session.authenticated = false;
                 saveQuietly(context, session);
@@ -342,53 +350,139 @@ public final class ShadAuth {
     }
 
     /**
-     * Decrypt the signIn auth token. Primary: RSA-OAEP(SHA-1/MGF1-SHA-1) as
-     * in the reference clients. Probe candidates (tried only when the primary
-     * fails padding or yields an implausible token): transformV6(auth) first
-     * (wire-transformed ciphertext), OAEP-SHA-256, and finally a cleartext
-     * 32-char token. A candidate is accepted only if it looks like a Shad
-     * auth token (length >= 32, token charset); wrong-OAEP decryptions fail
-     * padding with overwhelming probability, so nothing is guessed silently.
+     * Decrypt the signIn auth token, trying every documented-compatible
+     * candidate and recording SAFE per-attempt outcomes (algorithm names,
+     * input variant labels, exception class names, lengths — never values).
+     * Primary per references: RSA-OAEP(SHA-1/MGF1-SHA-1) over base64(auth).
+     * Probe candidates: transformV6(auth) input, URL-safe/padding-fixed
+     * base64, hex input, OAEP-SHA-256 variants, PKCS#1 v1.5. A candidate is
+     * accepted only when padding verifies AND the plaintext is a plausible
+     * token (trimmed length >= 32, printable non-space ASCII). Nothing is
+     * guessed: exhausting all candidates returns null (honest failure).
      */
     @Nullable
-    private static String tryDecryptAuth(@Nullable String privateKeyPem, @NonNull String authRaw) {
-        if (TextUtils.isEmpty(privateKeyPem)) {
+    private static String tryDecryptAuth(@Nullable String privateKeyPem,
+                                         @NonNull java.util.List<String> authValues,
+                                         @NonNull StringBuilder summaryOut) {
+        String privParse = ShadWireCrypto.parsePrivateKeyErrorName(privateKeyPem != null ? privateKeyPem : "");
+        StringBuilder attempts = new StringBuilder();
+        if (!"ok".equals(privParse)) {
+            summaryOut.append("privParse=").append(privParse);
+            ShadDiagnostics.log("authDecrypt", summaryOut.toString());
             return null;
         }
-        String[] candidates = new String[]{authRaw, ShadWireCrypto.transformV6(authRaw)};
-        for (String cand : candidates) {
+        int valueIndex = 0;
+        for (String authRaw : authValues) {
+            valueIndex++;
+            String base = "v" + valueIndex + "(len=" + authRaw.length() + ")";
+            if (authRaw.length() == 32 && isPlausibleAuth(authRaw)) {
+                appendAttempt(attempts, base + "/cleartext:OK");
+                summaryOut.append("privParse=ok tries=").append(attempts);
+                ShadDiagnostics.log("authDecrypt", summaryOut.toString());
+                return authRaw.trim();
+            }
+            java.util.List<byte[]> cipherInputs = new java.util.ArrayList<>();
+            java.util.List<String> inputLabels = new java.util.ArrayList<>();
             try {
-                String plain = ShadWireCrypto.decryptRsaOaep(privateKeyPem, cand);
-                if (isPlausibleAuth(plain)) {
+                cipherInputs.add(ShadWireCrypto.decodeBase64Lenient(authRaw));
+                inputLabels.add("b64");
+            } catch (Exception e) {
+                appendAttempt(attempts, base + "/b64:" + e.getClass().getSimpleName());
+            }
+            try {
+                cipherInputs.add(ShadWireCrypto.decodeBase64Lenient(ShadWireCrypto.transformV6(authRaw)));
+                inputLabels.add("tr");
+            } catch (Exception e) {
+                appendAttempt(attempts, base + "/tr:" + e.getClass().getSimpleName());
+            }
+            if (isHexLike(authRaw)) {
+                try {
+                    cipherInputs.add(ShadWireCrypto.fromHex(authRaw));
+                    inputLabels.add("hex");
+                } catch (Exception e) {
+                    appendAttempt(attempts, base + "/hex:" + e.getClass().getSimpleName());
+                }
+            }
+            for (int ci = 0; ci < cipherInputs.size(); ci++) {
+                String plain = tryDecryptWith(privateKeyPem, cipherInputs.get(ci), inputLabels.get(ci), base, attempts);
+                if (plain != null) {
+                    summaryOut.append("privParse=ok tries=").append(attempts);
+                    ShadDiagnostics.log("authDecrypt", summaryOut.toString());
                     return plain;
                 }
-            } catch (Exception ignore) {
             }
         }
-        for (String cand : candidates) {
+        summaryOut.append("privParse=ok tries=").append(attempts)
+                .append(" ").append(ShadDiagnostics.keysSummary());
+        ShadDiagnostics.log("authDecrypt", summaryOut.toString());
+        return null;
+    }
+
+    private static void appendAttempt(@NonNull StringBuilder attempts, @NonNull String text) {
+        if (attempts.length() > 0) {
+            attempts.append('|');
+        }
+        attempts.append(text);
+    }
+
+    @Nullable
+    private static String tryDecryptWith(@Nullable String privateKeyPem, @NonNull byte[] ciphertext,
+                                         @NonNull String inputLabel, @NonNull String base,
+                                         @NonNull StringBuilder attempts) {
+        String[][] algos = {
+                {"oaep1", "SHA-1", "SHA-1"},
+                {"oaep256", "SHA-256", "SHA-256"},
+                {"oaep256m1", "SHA-256", "SHA-1"},
+                {"pkcs1", null, null}
+        };
+        for (String[] algo : algos) {
+            byte[] plainBytes;
             try {
-                String plain = ShadWireCrypto.decryptRsaOaepSha256(privateKeyPem, cand);
-                if (isPlausibleAuth(plain)) {
-                    return plain;
+                if (algo[1] == null) {
+                    plainBytes = ShadWireCrypto.decryptRsaPkcs1(privateKeyPem, ciphertext);
+                } else {
+                    plainBytes = ShadWireCrypto.decryptRsaOaepSpec(privateKeyPem, ciphertext, algo[1], algo[2]);
                 }
-            } catch (Exception ignore) {
+            } catch (Exception e) {
+                appendAttempt(attempts, base + "/" + algo[0] + "/" + inputLabel + ":" + e.getClass().getSimpleName());
+                continue;
             }
-        }
-        if (authRaw.length() == 32 && isPlausibleAuth(authRaw)) {
-            return authRaw; // cleartext token (no RSA layer) — last resort
+            String plain = new String(plainBytes, java.nio.charset.StandardCharsets.UTF_8);
+            String trimmed = plain.trim();
+            if (isPlausibleAuth(trimmed)) {
+                appendAttempt(attempts, base + "/" + algo[0] + "/" + inputLabel + ":OK(len=" + trimmed.length() + ")");
+                return trimmed;
+            }
+            appendAttempt(attempts, base + "/" + algo[0] + "/" + inputLabel + ":OK-unusable(len=" + trimmed.length() + ")");
         }
         return null;
     }
 
-    private static boolean isPlausibleAuth(@Nullable String s) {
-        if (s == null || s.length() < 32) {
+    private static boolean isHexLike(@NonNull String s) {
+        if (s.length() < 64 || (s.length() & 1) != 0) {
             return false;
         }
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                    || c == '-' || c == '_' || c == '=' || c == '+' || c == '/';
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
             if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isPlausibleAuth(@Nullable String s) {
+        if (s == null) {
+            return false;
+        }
+        String t = s.trim();
+        if (t.length() < 32) {
+            return false;
+        }
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c < 33 || c > 126) {
                 return false;
             }
         }
@@ -507,9 +601,50 @@ public final class ShadAuth {
         return hash != null ? hash : "";
     }
 
-    private static String extractAuth(@NonNull JSONObject resp) {
-        String auth = deepFindString(resp, "auth");
-        return auth != null ? auth : "";
+    /**
+     * All STRING values stored under key "auth" anywhere in the response
+     * (deduplicated, traversal order). String-typed only: a non-string
+     * "auth" (null/object/bool) must never be coerced into a fake token.
+     */
+    @NonNull
+    private static java.util.List<String> extractAuthValues(@NonNull JSONObject resp) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        collectAuthValues(resp, out, 0);
+        return new java.util.ArrayList<>(out);
+    }
+
+    private static void collectAuthValues(@Nullable Object node, @NonNull java.util.LinkedHashSet<String> out, int depth) {
+        if (node == null || depth > 6) {
+            return;
+        }
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            Object v = o.opt("auth");
+            if (v instanceof String && !((String) v).isEmpty()) {
+                out.add((String) v);
+            }
+            Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                collectAuthValues(o.opt(it.next()), out, depth + 1);
+            }
+        } else if (node instanceof org.json.JSONArray) {
+            org.json.JSONArray a = (org.json.JSONArray) node;
+            for (int i = 0; i < a.length(); i++) {
+                collectAuthValues(a.opt(i), out, depth + 1);
+            }
+        }
+    }
+
+    @NonNull
+    private static String lensOf(@NonNull java.util.List<String> values) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(values.get(i).length());
+        }
+        return sb.append(']').toString();
     }
 
     private static String extractUserGuid(@NonNull JSONObject resp) {

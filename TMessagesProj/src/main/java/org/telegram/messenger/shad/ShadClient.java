@@ -132,7 +132,7 @@ public final class ShadClient {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad envelope: " + e.getMessage(), null);
         }
 
-        return postWithFailover(envelope.toString().getBytes(StandardCharsets.UTF_8), session);
+        return postWithFailover(envelope.toString().getBytes(StandardCharsets.UTF_8), session, method);
     }
 
     @NonNull
@@ -324,18 +324,24 @@ public final class ShadClient {
     }
 
     @NonNull
-    private static JSONObject postWithFailover(@NonNull byte[] body, @NonNull ShadSession session)
+    private static JSONObject postWithFailover(@NonNull byte[] body, @NonNull ShadSession session, @NonNull String method)
             throws ShadConfig.ShadException {
         ShadConfig.ShadException last = null;
         for (String host : candidateHosts(session)) {
             String url = "https://" + host + "/";
             try {
                 HttpResult r = postOnce(url, body);
+                if (isHandshakeMethod(method) || r.code != 200) {
+                    ShadDiagnostics.log("http", "method=" + method + " host=" + host + " code=" + r.code
+                            + " ct=" + (r.contentType != null ? r.contentType : "-")
+                            + " respLen=" + (r.text != null ? r.text.length() : 0)
+                            + " apiVersion=" + ShadConfig.API_VERSION);
+                }
                 if (r.code == 200) {
                     if (!host.equals(session.messengerHost)) {
                         session.messengerHost = host;
                     }
-                    return unwrap(r.json, session);
+                    return unwrap(r.json, session, method);
                 }
                 if (isRetryable(r.code)) {
                     last = new ShadConfig.ShadException(kindForHttp(r.code),
@@ -361,11 +367,13 @@ public final class ShadClient {
         final int code;
         final JSONObject json;
         final String text;
+        final String contentType;
 
-        HttpResult(int code, JSONObject json, String text) {
+        HttpResult(int code, JSONObject json, String text, String contentType) {
             this.code = code;
             this.json = json;
             this.text = text;
+            this.contentType = contentType;
         }
     }
 
@@ -391,12 +399,13 @@ public final class ShadClient {
                 os.write(body);
             }
             int code = conn.getResponseCode();
+            String contentType = conn.getContentType();
             if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && redirects < 3) {
                 String loc = conn.getHeaderField("Location");
                 drainQuietly(conn);
                 conn.disconnect();
                 if (loc == null) {
-                    return new HttpResult(code, null, "");
+                    return new HttpResult(code, null, "", contentType);
                 }
                 currentUrl = new URL(new URL(currentUrl), loc).toString();
                 continue;
@@ -413,7 +422,7 @@ public final class ShadClient {
                 json = new JSONObject(text);
             } catch (Exception ignore) {
             }
-            return new HttpResult(code, json, text);
+            return new HttpResult(code, json, text, contentType);
         }
     }
 
@@ -443,12 +452,43 @@ public final class ShadClient {
         }
     }
 
+    private static boolean isHandshakeMethod(@NonNull String method) {
+        return ShadConfig.Method.SEND_CODE.equals(method)
+                || ShadConfig.Method.SIGN_IN.equals(method)
+                || ShadConfig.Method.REGISTER_DEVICE.equals(method);
+    }
+
+    /** JSON field NAMES only (never values) — safe for diagnostics. */
+    @NonNull
+    private static String keyNames(@NonNull JSONObject o) {
+        StringBuilder sb = new StringBuilder();
+        Iterator<String> it = o.keys();
+        int count = 0;
+        while (it.hasNext() && count < 16) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(it.next());
+            count++;
+        }
+        return sb.toString();
+    }
+
     /** Decrypt + merge a server response envelope. Throws typed errors on non-OK status. */
     @NonNull
-    private static JSONObject unwrap(@Nullable JSONObject response, @NonNull ShadSession session)
+    private static JSONObject unwrap(@Nullable JSONObject response, @NonNull ShadSession session, @NonNull String method)
             throws ShadConfig.ShadException {
         if (response == null) {
+            ShadDiagnostics.log("unwrap", "method=" + method + " empty/non-JSON response");
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "empty/non-JSON response", null);
+        }
+        String outerKeys = keyNames(response);
+        ShadDiagnostics.setKeys(outerKeys, null);
+        if (isHandshakeMethod(method)) {
+            ShadDiagnostics.log("unwrap", "method=" + method + " outerKeys=[" + outerKeys + "]"
+                    + " outerStatus=" + response.optString("status", "")
+                    + " outerDet=" + response.optString("status_det", "")
+                    + " dataEncLen=" + response.optString("data_enc", "").length());
         }
         checkStatus(response.optString("status", ""), response.optString("status_det", ""));
 
@@ -464,7 +504,7 @@ public final class ShadClient {
             return result;
         }
 
-        byte[] plain = decryptResponse(session, dataEnc);
+        byte[] plain = decryptResponse(session, dataEnc, method);
         JSONObject inner;
         try {
             String text = new String(plain, StandardCharsets.UTF_8);
@@ -475,6 +515,13 @@ public final class ShadClient {
             inner = new JSONObject(text);
         } catch (Exception e) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "decrypted response is not JSON", null);
+        }
+        String innerKeys = keyNames(inner);
+        ShadDiagnostics.setKeys(null, innerKeys);
+        if (isHandshakeMethod(method)) {
+            ShadDiagnostics.log("unwrap-inner", "method=" + method + " innerKeys=[" + innerKeys + "]"
+                    + " innerStatus=" + inner.optString("status", "")
+                    + " innerDet=" + inner.optString("status_det", ""));
         }
         checkStatus(inner.optString("status", ""), inner.optString("status_det", ""));
         overlay(result, inner);
@@ -491,7 +538,7 @@ public final class ShadClient {
     }
 
     @NonNull
-    private static byte[] decryptResponse(@NonNull ShadSession session, @NonNull String dataEnc)
+    private static byte[] decryptResponse(@NonNull ShadSession session, @NonNull String dataEnc, @NonNull String method)
             throws ShadConfig.ShadException {
         List<byte[][]> tries = new ArrayList<>();
 
@@ -515,6 +562,9 @@ public final class ShadClient {
                 last = e;
             }
         }
+        ShadDiagnostics.log("decryptResponse", "method=" + method + " candidates=" + tries.size()
+                + " error=" + (last != null ? last.getClass().getSimpleName() : "none")
+                + " " + ShadDiagnostics.keysSummary());
         throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL,
                 "response decryption failed: " + (last != null ? last.getMessage() : "no key candidates"), null);
     }
