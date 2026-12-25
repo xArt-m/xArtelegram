@@ -21,11 +21,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
       - name: Install Android SDK platform and build-tools
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses >/dev/null
+          "$sdk" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
       - name: Run tests and build standalone debug APK
         working-directory: TMessagesProj_AppShad
         run: ../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug --stacktrace
