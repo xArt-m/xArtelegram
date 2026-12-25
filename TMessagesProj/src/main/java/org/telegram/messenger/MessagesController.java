@@ -23973,6 +23973,3 @@ public class MessagesController extends BaseController implements NotificationCe
         setWebBrowserSettings(webBrowserSettings);
     }
 }
-ebBrowserSettings);
-    }
-}

@@ -80,7 +80,7 @@ public class ShadLoginActivity extends Activity {
 
         phoneEdit = new EditText(this);
         phoneEdit.setHint(R.string.ShadLoginPhoneHint);
-        phoneEdit.setInputType(InputType.TYPE_PHONE);
+        phoneEdit.setInputType(InputType.TYPE_CLASS_PHONE);
         root.addView(phoneEdit, matchWrap());
 
         passKeyEdit = new EditText(this);

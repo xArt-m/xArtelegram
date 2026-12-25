@@ -1435,7 +1435,7 @@ public final class ShadUiBridge {
             }
             String path = p.path;
             if (TextUtils.isEmpty(path) && p.document != null) {
-                path = p.document.attachPath;
+                path = p.document.localPath;
             }
             File mediaFile = !TextUtils.isEmpty(path) ? new File(path) : null;
             boolean hasMedia = mediaFile != null && mediaFile.exists();

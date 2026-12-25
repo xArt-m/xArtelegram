@@ -12858,13 +12858,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (animated && !isInPreviewMode()) {
             dialogStoriesCell.setVisibility(View.VISIBLE);
-            float fromScrollY = -scrollYOffset;
-            float toScrollY;
-            if (!newVisibility) {
-                toScrollY = getMaxScrollYOffset();
-            } else {
-                toScrollY = 0;
-            }
+            final float fromScrollY = -scrollYOffset;
+            final float toScrollY = newVisibility ? 0 : getMaxScrollYOffset();
             storiesVisibilityAnimator = ValueAnimator.ofFloat(0f, 1f);
             storiesVisibilityAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
 

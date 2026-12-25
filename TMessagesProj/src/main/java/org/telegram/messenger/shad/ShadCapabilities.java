@@ -116,9 +116,9 @@ public final class ShadCapabilities {
 
     public static boolean isUsableFromUi(Feature feature) {
         FeatureState state = stateOf(feature);
-        return state == SUPPORTED_AND_TESTED
-                || state == SUPPORTED_BUT_UNTESTED
-                || state == PARTIALLY_SUPPORTED;
+        return state == FeatureState.SUPPORTED_AND_TESTED
+                || state == FeatureState.SUPPORTED_BUT_UNTESTED
+                || state == FeatureState.PARTIALLY_SUPPORTED;
     }
 
     public static Map<Feature, FeatureState> all() {
