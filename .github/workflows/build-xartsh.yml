@@ -28,7 +28,26 @@ jobs:
           "$sdk" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
       - name: Run tests and build standalone debug APK
         working-directory: TMessagesProj_AppShad
-        run: ../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug --stacktrace
+        run: |
+          log_file="$RUNNER_TEMP/xartsh-gradle.log"
+          set +e
+          ../gradlew --no-daemon --max-workers=2 --console=plain testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee "$log_file"
+          statuses=("${PIPESTATUS[@]}")
+          result="${statuses[0]:-1}"
+          tee_result="${statuses[1]:-0}"
+          if [ "$result" -eq 0 ] && [ "$tee_result" -ne 0 ]; then
+            result="$tee_result"
+          fi
+          if [ "$result" -ne 0 ]; then
+            error_lines="$(grep -E -i 'FAILURE:|What went wrong:|Execution failed for task|error:|Caused by:|Could not|cannot find symbol|No such file|not found' "$log_file" 2>/dev/null | tail -n 30 | tr '\r\n' ' ' | cut -c 1-6000 || true)"
+            tail_summary="$(tail -n 100 "$log_file" 2>/dev/null | tr '\r\n' ' ' | cut -c 1-6000 || true)"
+            summary="Key diagnostics: ${error_lines}; Final log tail: ${tail_summary}"
+            summary="${summary//%/%25}"
+            summary="${summary//$'\r'/%0D}"
+            summary="${summary//$'\n'/%0A}"
+            echo "::error title=xArt Sh Gradle build failed::$summary"
+          fi
+          exit "$result"
       - name: Verify APK package and checksum
         run: |
           apk='TMessagesProj_AppShad/build/outputs/apk/debug/xArtSh-debug.apk'
