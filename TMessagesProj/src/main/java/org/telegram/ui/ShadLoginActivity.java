@@ -269,6 +269,7 @@ public class ShadLoginActivity extends Activity {
                 registry.init(ApplicationLoader.applicationContext);
                 ShadModels.ShadAccount account = registry.addLoggedInAccount(client);
                 ShadSyncEngine.getInstance().startAccount(account.localId);
+                org.telegram.messenger.shad.ShadUiBridge.onAccountAdded(account.localId);
                 runOnUiThread(() -> {
                     setBusy(false);
                     Toast.makeText(ShadLoginActivity.this,

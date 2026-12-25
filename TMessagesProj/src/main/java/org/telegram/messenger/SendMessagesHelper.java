@@ -3999,6 +3999,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         BaseFragment parentFragment,
         Runnable callback
     ) {
+        if (org.telegram.messenger.shad.ShadUiBridge.trySendReaction(messageObject, visibleReactions, addedReaction, callback)) {
+            return;
+        }
         if (messageObject == null || parentFragment == null) {
             return;
         }

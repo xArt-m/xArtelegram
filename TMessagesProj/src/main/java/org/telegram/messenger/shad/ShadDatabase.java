@@ -68,6 +68,7 @@ public final class ShadDatabase extends SQLiteOpenHelper {
                 + "media_json TEXT,"
                 + "delivery_state TEXT,"
                 + "edited INT NOT NULL DEFAULT 0,"
+                + "local_int_id INT NOT NULL DEFAULT 0,"
                 + "reactions_json TEXT,"
                 + "PRIMARY KEY (local_account_id, shad_chat_id, shad_message_id))");
         db.execSQL("CREATE INDEX idx_messages_chat ON messages (local_account_id, shad_chat_id, ts)");
@@ -86,8 +87,214 @@ public final class ShadDatabase extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // v1 is the first schema; future migrations must preserve sessions metadata.
-        // No destructive drop: keep data and let new columns be added incrementally.
+        // Non-destructive migrations only: never drop user data.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN local_int_id INT NOT NULL DEFAULT 0");
+            db.execSQL("CREATE TABLE IF NOT EXISTS peers ("
+                    + "local_account_id TEXT NOT NULL,"
+                    + "shad_guid TEXT NOT NULL,"
+                    + "peer_id INT NOT NULL,"
+                    + "phone TEXT,"
+                    + "username TEXT,"
+                    + "first_name TEXT,"
+                    + "last_name TEXT,"
+                    + "PRIMARY KEY (local_account_id, shad_guid))");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_peers_peerid ON peers (peer_id)");
+        }
+    }
+
+    /** Bridge peer record: stable Telegram-facing id for one Shad peer. */
+    public static final class PeerRecord {
+        public String localAccountId;
+        public String shadGuid;
+        public long peerId;
+        public String phone;
+        public String username;
+        public String firstName;
+        public String lastName;
+    }
+
+    public synchronized void upsertPeer(PeerRecord peer) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("local_account_id", peer.localAccountId);
+        v.put("shad_guid", peer.shadGuid);
+        v.put("peer_id", peer.peerId);
+        v.put("phone", peer.phone);
+        v.put("username", peer.username);
+        v.put("first_name", peer.firstName);
+        v.put("last_name", peer.lastName);
+        db.insertWithOnConflict("peers", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    private PeerRecord readPeer(Cursor c) {
+        PeerRecord peer = new PeerRecord();
+        peer.localAccountId = c.getString(c.getColumnIndexOrThrow("local_account_id"));
+        peer.shadGuid = c.getString(c.getColumnIndexOrThrow("shad_guid"));
+        peer.peerId = c.getLong(c.getColumnIndexOrThrow("peer_id"));
+        peer.phone = c.getString(c.getColumnIndexOrThrow("phone"));
+        peer.username = c.getString(c.getColumnIndexOrThrow("username"));
+        peer.firstName = c.getString(c.getColumnIndexOrThrow("first_name"));
+        peer.lastName = c.getString(c.getColumnIndexOrThrow("last_name"));
+        return peer;
+    }
+
+    public synchronized PeerRecord getPeerByGuid(String localAccountId, String shadGuid) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query("peers", null, "local_account_id=? AND shad_guid=?",
+                new String[]{localAccountId, shadGuid}, null, null, null);
+        try {
+            return c.moveToFirst() ? readPeer(c) : null;
+        } finally {
+            c.close();
+        }
+    }
+
+    public synchronized PeerRecord getPeerById(long peerId) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query("peers", null, "peer_id=?",
+                new String[]{String.valueOf(peerId)}, null, null, null);
+        try {
+            return c.moveToFirst() ? readPeer(c) : null;
+        } finally {
+            c.close();
+        }
+    }
+
+    /** Next per-conversation local int id (stable Telegram-facing message id). */
+    public synchronized int nextLocalIntId(String localAccountId, String shadChatId) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.rawQuery("SELECT COALESCE(MAX(local_int_id), 0) FROM messages "
+                + "WHERE local_account_id=? AND shad_chat_id=?",
+                new String[]{localAccountId, shadChatId});
+        try {
+            return c.moveToFirst() ? c.getInt(0) + 1 : 1;
+        } finally {
+            c.close();
+        }
+    }
+
+    public synchronized ShadModels.ShadMessage getMessageByLocalIntId(
+            String localAccountId, String shadChatId, int localIntId) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query("messages", null,
+                "local_account_id=? AND shad_chat_id=? AND local_int_id=?",
+                new String[]{localAccountId, shadChatId, String.valueOf(localIntId)},
+                null, null, null);
+        try {
+            if (!c.moveToFirst()) {
+                return null;
+            }
+            ShadModels.ShadMessage msg = new ShadModels.ShadMessage();
+            msg.localAccountId = c.getString(c.getColumnIndexOrThrow("local_account_id"));
+            msg.shadChatId = c.getString(c.getColumnIndexOrThrow("shad_chat_id"));
+            msg.shadMessageId = c.getString(c.getColumnIndexOrThrow("shad_message_id"));
+            msg.senderGuid = c.getString(c.getColumnIndexOrThrow("sender_guid"));
+            msg.type = c.getString(c.getColumnIndexOrThrow("type"));
+            msg.text = c.getString(c.getColumnIndexOrThrow("text"));
+            msg.timestamp = c.getLong(c.getColumnIndexOrThrow("ts"));
+            msg.replyToMessageId = c.getString(c.getColumnIndexOrThrow("reply_to"));
+            msg.mediaJson = c.getString(c.getColumnIndexOrThrow("media_json"));
+            msg.localIntId = c.getInt(c.getColumnIndexOrThrow("local_int_id"));
+            msg.edited = c.getInt(c.getColumnIndexOrThrow("edited")) != 0;
+            msg.reactionsJson = c.getString(c.getColumnIndexOrThrow("reactions_json"));
+            return msg;
+        } finally {
+            c.close();
+        }
+    }
+
+    public synchronized String getShadMessageIdByLocalIntId(
+            String localAccountId, String shadChatId, int localIntId) {
+        ShadModels.ShadMessage msg = getMessageByLocalIntId(localAccountId, shadChatId, localIntId);
+        return msg == null ? null : msg.shadMessageId;
+    }
+
+    public synchronized int getLocalIntIdByShadMessageId(
+            String localAccountId, String shadChatId, String shadMessageId) {
+        if (shadMessageId == null) {
+            return 0;
+        }
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query("messages", new String[]{"local_int_id"},
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId}, null, null, null);
+        try {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        } finally {
+            c.close();
+        }
+    }
+
+    /** Replaces a pending placeholder id with the real Shad message id after send. */
+    public synchronized void updateShadMessageId(String localAccountId, String shadChatId,
+                                                 String oldId, String newId) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("shad_message_id", newId);
+        db.update("messages", v,
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, oldId});
+    }
+
+    public synchronized void updateMessageText(String localAccountId, String shadChatId,
+                                               String shadMessageId, String text, boolean edited) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("text", text);
+        v.put("edited", edited ? 1 : 0);
+        db.update("messages", v,
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId});
+    }
+
+    public synchronized void setMessageMediaJson(String localAccountId, String shadChatId,
+                                                 String shadMessageId, String mediaJson) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("media_json", mediaJson);
+        db.update("messages", v,
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId});
+    }
+
+    public synchronized void setReactionsJson(String localAccountId, String shadChatId,
+                                              String shadMessageId, String reactionsJson) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("reactions_json", reactionsJson);
+        db.update("messages", v,
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId});
+    }
+
+    public synchronized void setLocalIntId(String localAccountId, String shadChatId,
+                                           String shadMessageId, int localIntId) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("local_int_id", localIntId);
+        db.update("messages", v,
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId});
+    }
+
+    public synchronized java.util.List<PeerRecord> listAllPeers() {
+        java.util.List<PeerRecord> out = new java.util.ArrayList<>();
+        try (Cursor c = getReadableDatabase().query("peers", null, null, null,
+                null, null, "peer_id ASC")) {
+            while (c.moveToNext()) {
+                out.add(readPeer(c));
+            }
+        }
+        return out;
+    }
+
+    public synchronized void deleteMessageRow(String localAccountId, String shadChatId,
+                                              String shadMessageId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.delete("messages",
+                "local_account_id=? AND shad_chat_id=? AND shad_message_id=?",
+                new String[]{localAccountId, shadChatId, shadMessageId});
     }
 
     // ---------- accounts ----------
@@ -284,6 +491,10 @@ public final class ShadDatabase extends SQLiteOpenHelper {
         v.put("media_json", msg.mediaJson);
         v.put("delivery_state", msg.deliveryState.name());
         v.put("edited", msg.edited ? 1 : 0);
+        if (msg.localIntId <= 0) {
+            msg.localIntId = nextLocalIntId(msg.localAccountId, msg.shadChatId);
+        }
+        v.put("local_int_id", msg.localIntId);
         v.put("reactions_json", msg.reactionsJson);
         long rowId = db.insertWithOnConflict("messages", null, v, SQLiteDatabase.CONFLICT_IGNORE);
         return rowId != -1;

@@ -577,6 +577,19 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
                 actionBarLayout.addFragmentToStack(mainTabsActivity);
             }
+            try {
+                Intent shadIntent = getIntent();
+                long shadOpenDialog = shadIntent != null
+                        ? shadIntent.getLongExtra(org.telegram.messenger.shad.ShadUiBridge.EXTRA_OPEN_DIALOG, 0L)
+                        : 0L;
+                if (shadOpenDialog != 0L && UserConfig.getInstance(currentAccount).isClientActivated()) {
+                    Bundle shadArgs = new Bundle();
+                    shadArgs.putLong("chat_id", shadOpenDialog);
+                    ChatActivity shadChat = new ChatActivity(shadArgs);
+                    actionBarLayout.postDelayed(() -> presentFragment(shadChat), 350);
+                }
+            } catch (Throwable ignored) {
+            }
 
             try {
                 if (savedInstanceState != null) {

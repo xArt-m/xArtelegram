@@ -497,6 +497,22 @@ public final class ShadApiClient {
         return request("sendMessage", input, false);
     }
 
+    /** sendMessage with a pre-uploaded file object ({@code file_inline}). */
+    public JSONObject sendFileMessage(String chatGuid, JSONObject fileInline,
+                                      String text, String replyToMessageId) throws Exception {
+        JSONObject input = new JSONObject();
+        input.put("object_guid", chatGuid);
+        if (replyToMessageId != null) {
+            input.put("reply_to_message_id", replyToMessageId);
+        }
+        input.put("rnd", 100000 + random.nextInt(900000));
+        if (text != null && !text.isEmpty()) {
+            input.put("text", text);
+        }
+        input.put("file_inline", fileInline);
+        return request("sendMessage", input, false);
+    }
+
     public JSONObject editMessage(String chatGuid, String messageId, String text) throws Exception {
         JSONObject input = new JSONObject();
         input.put("object_guid", chatGuid);

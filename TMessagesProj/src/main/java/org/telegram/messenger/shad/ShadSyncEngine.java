@@ -178,6 +178,7 @@ public final class ShadSyncEngine {
                     conv.lastMessageTime = newest.timestamp;
                     db.upsertConversation(conv);
                 }
+                changedConvs.add(conv);
             }
         }
 

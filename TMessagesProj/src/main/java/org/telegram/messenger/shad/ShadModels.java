@@ -162,6 +162,8 @@ public final class ShadModels {
         public String replyToMessageId;
         /** Raw Shad file object JSON (dc_id/file_id/access_hash_rec/...) or null. */
         public String mediaJson;
+        /** Stable Telegram-facing local id assigned by ShadDatabase (per conversation). */
+        public int localIntId;
         public DeliveryState deliveryState = DeliveryState.UNKNOWN;
         public boolean edited;
         /** Raw reactions JSON from Shad, or null when Shad reports none. */
