@@ -1,4 +1,4 @@
-name: Build xArTel APK
+name: Build xArt Sh APK
 on: workflow_dispatch
 permissions:
   contents: read
@@ -15,8 +15,13 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - name: Check credentials
         run: |
-          [[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::TELEGRAM_API_ID must be the positive numeric ID from my.telegram.org (without quotes)"; exit 1; }
-          [[ "$TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]] || { echo "::error::TELEGRAM_API_HASH must be the 32-character hexadecimal value from my.telegram.org (without quotes)"; exit 1; }
+          # xArt Sh authenticates against Shad, not Telegram: Telegram API
+          # credentials are optional (legacy compile-time defaults only).
+          if [[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]] && [[ "$TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]]; then
+            echo "Telegram API credentials present (legacy path only)."
+          else
+            echo "::warning::No Telegram API credentials configured - expected for xArt Sh (Shad auth is used)."
+          fi
       - name: Free disk space
         run: |
           echo "Disk usage before cleanup:"
