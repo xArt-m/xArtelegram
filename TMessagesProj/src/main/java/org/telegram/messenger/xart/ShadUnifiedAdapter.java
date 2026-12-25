@@ -438,7 +438,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
             doc.mime_type = !TextUtils.isEmpty(m.mimeType) ? m.mimeType : "application/octet-stream";
             doc.file_reference = new byte[0];
             doc.date = msg.date;
-            TLRPC.TL_documentAttributeFileName attr = new TLRPC.TL_documentAttributeFilename();
+            TLRPC.TL_documentAttributeFilename attr = new TLRPC.TL_documentAttributeFilename();
             attr.file_name = !TextUtils.isEmpty(m.fileName) ? m.fileName : "file";
             doc.attributes.add(attr);
             media.document = doc;
