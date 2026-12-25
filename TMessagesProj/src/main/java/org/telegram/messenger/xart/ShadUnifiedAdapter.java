@@ -30,6 +30,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
@@ -86,7 +87,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
 
     // in-memory indexes
     private final Map<Long, String[]> dialogToConv = new HashMap<>();      // dialogId -> {accountId, guid}
-    private final Map<String, Integer> synthMsgToShad = new HashMap<>();   // convKey|synthInt -> shadMsgId
+    private final Map<String, String> synthMsgToShad = new HashMap<>();    // convKey|synthInt -> shadMsgId
     private final Map<String, ShadModels.ShadChat> chatCache = new HashMap<>();
     private final Set<String> seededAccounts = new HashSet<>();
     private boolean listenerRegistered;
@@ -364,7 +365,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         user.username = chat.username;
         user.photo = new TLRPC.TL_userProfilePhotoEmpty();
         TLRPC.TL_userStatusOffline status = new TLRPC.TL_userStatusOffline();
-        status.was_online = (int) (System.currentTimeMillis() / 1000);
+        status.expires = (int) (System.currentTimeMillis() / 1000);
         user.status = status;
         user.bot = chat.type == 3;
         return user;
@@ -437,7 +438,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
             doc.mime_type = !TextUtils.isEmpty(m.mimeType) ? m.mimeType : "application/octet-stream";
             doc.file_reference = new byte[0];
             doc.date = msg.date;
-            TLRPC.TL_documentAttributeFileName attr = new TLRPC.TL_documentAttributeFileName();
+            TLRPC.TL_documentAttributeFileName attr = new TLRPC.TL_documentAttributeFilename();
             attr.file_name = !TextUtils.isEmpty(m.fileName) ? m.fileName : "file";
             doc.attributes.add(attr);
             media.document = doc;
@@ -545,7 +546,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
             dialog.last_message_date = (int) chat.lastMessageDate;
         }
 
-        TLRPC.messages_Dialogs md = new TLRPC.messages_Dialogs();
+        TLRPC.TL_messages_dialogs md = new TLRPC.TL_messages_dialogs();
         md.dialogs.add(dialog);
         TLRPC.User peerUser = buildPeerUser(chat, dialogId);
         if (peerUser != null) {

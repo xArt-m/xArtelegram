@@ -319,7 +319,7 @@ public final class ShadAuth {
      * (matched on the server status/message, never logged values). Used by the
      * Telegram login UI state machine to route Phone -> Password -> Code.
      */
-    public static boolean isTwoStepRequired(@Nullable ShadException e) {
+    public static boolean isTwoStepRequired(@Nullable ShadConfig.ShadException e) {
         if (e == null) {
             return false;
         }
