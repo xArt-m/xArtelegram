@@ -83,7 +83,7 @@ android {
 }
 
 androidComponents {
-    onVariants { variant ->
+    onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
             output.outputFileName.set("xArtSh-${variant.name}.apk")
         }
