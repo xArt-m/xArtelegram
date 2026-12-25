@@ -17,12 +17,20 @@ jobs:
         run: |
           test -n "$TELEGRAM_API_ID" && test -n "$TELEGRAM_API_HASH" || { echo "::error::Add the TELEGRAM_API_ID and TELEGRAM_API_HASH secrets"; exit 1; }
       - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          sudo rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images" "$ANDROID_HOME/sources"
+          df -h
       - name: Android SDK parts
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdk" --licenses >/dev/null
           "$sdk" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images" "$ANDROID_HOME/sources"
+          for d in "$ANDROID_HOME/platforms"/*; do [ "$d" = "$ANDROID_HOME/platforms/android-36" ] || rm -rf "$d"; done
+          for d in "$ANDROID_HOME/build-tools"/*; do [ "$d" = "$ANDROID_HOME/build-tools/36.0.0" ] || rm -rf "$d"; done
+          df -h
       - name: Fetch native dependencies
         run: bash ./fetch_deps.sh
       - name: Add Firebase config (only with a secret)
@@ -31,7 +39,17 @@ jobs:
         run: |
           [ -z "$GOOGLE_SERVICES_B64" ] || echo "$GOOGLE_SERVICES_B64" | base64 -d > TMessagesProj_App/google-services.json
       - name: Build debug APK
-        run: bash ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+        run: |
+          set +e
+          df -h
+          bash ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace > "$RUNNER_TEMP/build-debug.log" 2>&1
+          code=$?
+          df -h
+          tail -n 250 "$RUNNER_TEMP/build-debug.log"
+          if [ $code -ne 0 ]; then
+            grep -E "error:|FAILED|Execution failed|What went wrong|e: file|Caused by:" "$RUNNER_TEMP/build-debug.log" | head -n 40 | while IFS= read -r line; do clean=$(printf '%s' "$line" | tr '%' ' ' | cut -c1-300); echo "::error::$clean"; done
+            exit $code
+          fi
       - name: Build signed release APK (only with a keystore secret)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -41,7 +59,14 @@ jobs:
         run: |
           [ -n "$KEYSTORE_B64" ] || { echo "No keystore secret, skipping release"; exit 0; }
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          XARTELEGRAM_KEYSTORE="$RUNNER_TEMP/release.keystore" bash ./gradlew :TMessagesProj_App:assembleAfatRelease --stacktrace
+          set +e
+          XARTELEGRAM_KEYSTORE="$RUNNER_TEMP/release.keystore" bash ./gradlew :TMessagesProj_App:assembleAfatRelease --stacktrace > "$RUNNER_TEMP/build-release.log" 2>&1
+          code=$?
+          tail -n 250 "$RUNNER_TEMP/build-release.log"
+          if [ $code -ne 0 ]; then
+            grep -E "error:|FAILED|Execution failed|What went wrong|e: file|Caused by:" "$RUNNER_TEMP/build-release.log" | head -n 40 | while IFS= read -r line; do clean=$(printf '%s' "$line" | tr '%' ' ' | cut -c1-300); echo "::error::$clean"; done
+            exit $code
+          fi
       - name: Verify APK identity
         run: |
           apks=$(find TMessagesProj_App/build/outputs/apk -name '*.apk')
