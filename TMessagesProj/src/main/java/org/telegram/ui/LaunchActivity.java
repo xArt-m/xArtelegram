@@ -576,7 +576,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             } else {
                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
                 actionBarLayout.addFragmentToStack(mainTabsActivity);
-                actionBarLayout.postDelayed(() -> XArtFeatures.maybeAutoJoinChannels(currentAccount), 2500);
             }
 
             try {

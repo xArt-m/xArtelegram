@@ -338,6 +338,14 @@ public class ApplicationLoader extends Application {
             applicationContext = getApplicationContext();
         }
 
+        // xArt Sh: restore Shad accounts and start their bounded sync workers.
+        // No-op when no Shad account has been added yet.
+        try {
+            org.telegram.messenger.shad.ShadAccountRegistry.getInstance().init(applicationContext);
+            org.telegram.messenger.shad.ShadSyncEngine.getInstance().startAllAccounts();
+        } catch (Throwable ignored) {
+        }
+
         NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
 
         try {

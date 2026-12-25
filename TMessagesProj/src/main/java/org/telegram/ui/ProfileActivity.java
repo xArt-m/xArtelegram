@@ -12473,7 +12473,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     nameTextView.setRightDrawable2(getScamDrawable(user.scam ? 0 : 1));
                     nameTextViewRightDrawable2ContentDescription = LocaleController.getString(R.string.ScamMessage);
                 } else if (user.verified) {
-                    nameTextView.setRightDrawable2(XArtFeatures.isTeamUser(user) ? XArtFeatures.getTeamVerifiedDrawable(getContext()) : getVerifiedCrossfadeDrawable());
+                    nameTextView.setRightDrawable2(getVerifiedCrossfadeDrawable());
                     nameTextViewRightDrawable2ContentDescription = LocaleController.getString(R.string.AccDescrVerified);
                 } else {
                     nameTextView.setRightDrawable2(null);
@@ -14953,18 +14953,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             cell.setLinkTextRippleColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhiteGrayText4), 0.2f));
                             cell.setText(sb);
                         } else {
-                            final TLRPC.User teamUser = getMessagesController().getUser(userId);
-                            if (XArtFeatures.isTeamUser(teamUser)) {
-                                cell.setFixedSize(0);
-                                SpannableStringBuilder teamSb = new SpannableStringBuilder();
-                                teamSb.append(getString(R.string.XArtVerifiedBy));
-                                teamSb.append("\n\n");
-                                teamSb.append(getString(R.string.XArtOwnership));
-                                cell.setText(teamSb);
-                            } else {
-                                cell.setFixedSize(14);
-                                cell.setText(null);
-                            }
+                            cell.setFixedSize(14);
+                            cell.setText(null);
                         }
                     } else if (position == infoAffiliateRow) {
                         final TLRPC.User botUser = getMessagesController().getUser(userId);

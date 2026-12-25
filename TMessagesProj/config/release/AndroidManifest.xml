@@ -30,6 +30,11 @@
         android:requestLegacyExternalStorage="true"
         tools:replace="android:supportsRtl">
 
+        <activity
+            android:name="org.telegram.ui.ShadLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.TMessages.Start" />
+
         <meta-data android:name="com.google.android.maps.v2.API_KEY" android:value="" />
 
         <service

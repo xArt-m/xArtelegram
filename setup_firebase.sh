@@ -18,9 +18,9 @@ except Exception as e:
 if not data.get('project_info', {}).get('project_id'):
     raise SystemExit('Missing project_info.project_id')
 clients = data.get('client') or []
-if not any(c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.xartelegram.app' for c in clients):
-    raise SystemExit('No Firebase Android client for package com.xartelegram.app')
-print('Firebase configuration validated for com.xartelegram.app')
+if not any(c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.xart.sh.manager' for c in clients):
+    raise SystemExit('No Firebase Android client for package com.xart.sh.manager')
+print('Firebase configuration validated for com.xart.sh.manager')
 PY
 mkdir -p TMessagesProj_App
 install -m 600 "$src" TMessagesProj_App/google-services.json

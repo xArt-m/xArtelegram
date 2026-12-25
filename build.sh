@@ -18,16 +18,10 @@ read_local_property() {
 TELEGRAM_API_ID="${TELEGRAM_API_ID:-$(read_local_property TELEGRAM_API_ID)}"
 TELEGRAM_API_HASH="${TELEGRAM_API_HASH:-$(read_local_property TELEGRAM_API_HASH)}"
 
-if [ -z "$TELEGRAM_API_ID" ]; then
-  read -r -p "Telegram API ID: " TELEGRAM_API_ID
-fi
-if [ -z "$TELEGRAM_API_HASH" ]; then
-  read -r -s -p "Telegram API Hash: " TELEGRAM_API_HASH
-  printf '\n'
-fi
-
-[[ "$TELEGRAM_API_ID" =~ ^[1-9][0-9]*$ ]] || { echo "TELEGRAM_API_ID must be a positive numeric ID." >&2; exit 1; }
-[[ "$TELEGRAM_API_HASH" =~ ^[[:xdigit:]]{32}$ ]] || { echo "TELEGRAM_API_HASH must be a 32-character hexadecimal value (without quotes)." >&2; exit 1; }
+# xArt Sh authenticates against Shad, not Telegram: Telegram API credentials are
+# optional and only kept for legacy compile-time BuildVars defaults.
+TELEGRAM_API_ID="${TELEGRAM_API_ID:-0}"
+TELEGRAM_API_HASH="${TELEGRAM_API_HASH:-00000000000000000000000000000000}"
 export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"

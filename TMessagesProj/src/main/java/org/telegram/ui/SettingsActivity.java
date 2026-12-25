@@ -850,6 +850,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(getString(R.string.SettingsHelp)));
+        items.add(SettingCell.Factory.of(42, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_group, getString(R.string.ShadAccounts), getString(R.string.ShadAccountsInfo)));
         items.add(SettingCell.Factory.of(24, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_group, getString(R.string.XArtGroup), getString(R.string.XArtGroupInfo), "t.me/NftArtGap"));
         items.add(SettingCell.Factory.of(18, IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom, R.drawable.settings_faq, getString(R.string.TelegramFAQ)));
         items.add(SettingCell.Factory.of(23, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_features, getString(R.string.TelegramFeatures)));
@@ -981,6 +982,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 break;
             case 17:
                 showDialog(AlertsCreator.createSupportAlert(this, resourceProvider));
+                break;
+            case 42:
+                getContext().startActivity(new Intent(getContext(), ShadLoginActivity.class));
                 break;
             case 24:
                 MessagesController.getInstance(currentAccount).openByUserName(XArtFeatures.GROUP_USERNAME, this, 1);

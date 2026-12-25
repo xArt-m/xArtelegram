@@ -32,6 +32,36 @@ Support: [@idofss](https://t.me/idofss)
 
 **وضعیت: هنوز کامپایل و آزمایش نشده است.** اگر ساخت خطا داد، متن خطا را بفرستید.
 
+## xArt Sh reconstruction (this branch)
+
+This branch starts the mandatory reconstruction of xArTel (a renamed Telegram
+client) into **xArt Sh 1.05** (version code 105 in the `afat` flavor, package
+`com.xart.sh.manager`): a real Shad messenger client that keeps the Telegram
+Android UI but uses Shad accounts, servers and protocol. See
+`SHAD_MIGRATION_FA.md` (Persian migration map and honest phase status) and
+`SHAD_API_MATRIX.md` (method-by-method Shad capability matrix with the real
+wire protocol: DC discovery at `shgetdcmess.iranlms.ir`, v6 encrypted
+envelope, RSA-signed requests).
+
+Done in this branch: Hyper Island fully removed; fabricated verification /
+team badges and Telegram auto-join removed; Stories forced off in the chat
+list; product identity updated; a real Shad backend package
+(`org.telegram.messenger.shad`: protocol crypto, API client, dynamic
+multi-account registry with no fixed cap, account-scoped database, unified
+inbox controller, sync engine, phone normalizer, quick replies, capability
+registry) plus a real Shad login screen (`ShadLoginActivity`, reachable from
+Settings → Shad accounts).
+
+Not yet done (do not mistake the Shad engine for a finished product): the
+Telegram UI activities still read the Telegram/MTProto model layer — the
+bridge that feeds DialogsActivity/ChatActivity from the Shad database,
+physical deletion of the Stories/Proxy/Premium UI classes, background
+push, and any live test with real Shad accounts are still pending, as
+documented phase-by-phase in `SHAD_MIGRATION_FA.md`. No APK has been built
+in this environment (no JDK/Android SDK/device); build with `./build.sh`
+on a Linux machine (Telegram API credentials are no longer required to
+build).
+
 ## Sources and licenses
 | Source | Revision | Use |
 |---|---|---|

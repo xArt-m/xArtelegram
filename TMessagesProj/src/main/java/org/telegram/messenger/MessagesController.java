@@ -4795,7 +4795,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (user == null) {
             return false;
         }
-        XArtFeatures.forceVerified(user);
+        // xArt Sh: never fabricate verification; show only server-confirmed state.
         fromCache = fromCache && user.id / 1000 != 333 && user.id != 777000;
         TLRPC.User oldUser = users.get(user.id);
         if (oldUser == user && !force) {
@@ -22039,6 +22039,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean storiesEnabled() {
+        if (true) {
+            return false; // xArt Sh: Telegram Stories removed (Shad has no Stories surface here)
+        }
         switch (storiesPosting) {
             case "premium":
                 return getUserConfig().isPremium();

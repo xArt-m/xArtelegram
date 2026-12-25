@@ -1722,7 +1722,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         MessagesController.getInstance(currentAccount).loadAppConfig();
         MessagesController.getInstance(currentAccount).loadWebBrowserConfig();
         MessagesController.getInstance(currentAccount).checkPeerColors(false);
-        XArtFeatures.maybeAutoJoinChannels(currentAccount);
 
         if (res.future_auth_token != null) {
             AuthTokensHelper.saveLogInToken(res);

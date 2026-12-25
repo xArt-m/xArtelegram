@@ -259,7 +259,6 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.StickersAlert;
 import org.telegram.ui.Components.SwipeGestureSettingsView;
 import org.telegram.ui.Components.UndoView;
-import org.telegram.ui.Components.XArTelIslandView;
 import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Stories.DialogStoriesCell;
 import org.telegram.ui.Stories.StoriesController;
@@ -498,7 +497,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private FragmentSearchField fragmentSearchField;
-    private XArTelIslandView xartIslandView;
     private SearchTextWatcher fragmentSearchFieldWatcher;
 
     private SearchTabsAndFiltersLayout searchTabsAndFiltersLayout;
@@ -5699,22 +5697,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
 
-        if (!onlySelect) {
-            xartIslandView = new XArTelIslandView(context, this);
-            final FrameLayout.LayoutParams islandParams = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            islandParams.topMargin = AndroidUtilities.statusBarHeight + dp(SEARCH_FIELD_HEIGHT + 64);
-            ((ViewGroup) fragmentView).addView(xartIslandView, islandParams);
-            xartIslandView.post(() -> {
-                if (xartIslandView != null && actionBar != null && actionBar.getMeasuredHeight() > 0) {
-                    final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) xartIslandView.getLayoutParams();
-                    final int top = actionBar.getMeasuredHeight() + SEARCH_FIELD_HEIGHT + dp(8);
-                    if (lp.topMargin != top) {
-                        lp.topMargin = top;
-                        xartIslandView.requestLayout();
-                    }
-                }
-            });
-        }
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
         return fragmentView;
@@ -9017,7 +8999,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     public boolean storiesEnabled = true;
     private void updateStoriesPosting() {
-        final boolean storiesEnabled = getMessagesController().storiesEnabled();
+        final boolean storiesEnabled = false; // xArt Sh: no Telegram Stories
         if (this.storiesEnabled != storiesEnabled) {
             updateFloatingButtonOffset();
             if (!this.storiesEnabled && storiesEnabled && storyHint != null) {
@@ -12803,7 +12785,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (StoryRecorder.isVisible() || (getLastStoryViewer() != null && getLastStoryViewer().isFullyVisible())) {
             animated = false;
         }
-        boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();
+        // xArt Sh: Telegram Stories are removed; the chat list shows conversations directly.
+        boolean onlySelfStories = false;
         boolean newVisibility;
         if (communityId != 0) {
             newVisibility = false;
@@ -12814,6 +12797,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             onlySelfStories = getStoriesController().hasOnlySelfStories();
         }
 
+        newVisibility = false;
+        onlySelfStories = false;
         hasOnlySlefStories = onlySelfStories;
 
         boolean oldStoriesCellVisibility = dialogStoriesCellVisible;
@@ -14112,13 +14097,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         fragmentSearchField.setAlpha(alpha);
         fragmentSearchField.setVisibility(alpha > 0 ? View.VISIBLE : View.GONE);
         animatorSearchButtonVisible.setValue(alpha <= 0.01f, true);
-        if (xartIslandView != null) {
-            final boolean searchPinned = animatorSearchVisible.getFloatValue() > 0.5f;
-            final int islandVisibility = searchPinned ? View.GONE : View.VISIBLE;
-            if (xartIslandView.getVisibility() != islandVisibility) {
-                xartIslandView.setVisibility(islandVisibility);
-            }
-        }
     }
 
     private void checkUi_searchFieldStyle() {

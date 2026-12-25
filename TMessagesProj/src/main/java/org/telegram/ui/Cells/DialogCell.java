@@ -1570,7 +1570,6 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             Theme.dialogs_spamDrawable.checkText();
                         } else {
                             drawVerified = !forbidVerified && user.verified;
-                            drawTeamVerified = drawVerified && XArtFeatures.isTeamUser(user);
                             drawBotVerified = !forbidVerified && !UserObject.isUserSelf(user) && user.bot_verification_icon != 0;
                         }
                         drawPremium = drawScam != DRAW_SCAM_SPAM && MessagesController.getInstance(currentAccount).isPremiumUser(user) && UserConfig.getInstance(currentAccount).clientUserId != user.id && user.id != 0;
@@ -4577,8 +4576,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if ((!(useForceThreeLines || SharedConfig.useThreeLinesLayout) || isForumCell()) && hasTags()) {
                     y -= dp(9);
                 }
-                final Drawable verArea = drawTeamVerified ? XArtFeatures.getTeamVerifiedArea() : Theme.dialogs_verifiedDrawable;
-                final Drawable verCheck = drawTeamVerified ? XArtFeatures.getTeamVerifiedCheck() : Theme.dialogs_verifiedCheckDrawable;
+                final Drawable verArea = Theme.dialogs_verifiedDrawable;
+                final Drawable verCheck = Theme.dialogs_verifiedCheckDrawable;
                 setDrawableBounds(verArea, nameMuteLeft - dp(1), y);
                 setDrawableBounds(verCheck, nameMuteLeft - dp(1), y);
                 verArea.draw(canvas);

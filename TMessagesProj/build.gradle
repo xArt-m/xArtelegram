@@ -284,11 +284,11 @@ gradle.taskGraph.whenReady { graph ->
     if (buildsApk) {
         def apiId = telegramSecret("TELEGRAM_API_ID", "0")
         def apiHash = telegramSecret("TELEGRAM_API_HASH", "")
-        if (!(apiId ==~ /[1-9][0-9]*/)) {
-            throw new GradleException("TELEGRAM_API_ID must be the positive numeric ID from my.telegram.org (without quotes).")
-        }
-        if (!(apiHash ==~ /(?i)[0-9a-f]{32}/)) {
-            throw new GradleException("TELEGRAM_API_HASH must be the 32-character hexadecimal value from my.telegram.org (without quotes).")
+        // xArt Sh: Shad accounts never use Telegram credentials. TG_API_ID=0 (no
+        // telegramSecret) simply means the legacy Telegram login path is unusable;
+        // it must not block building the Shad client.
+        if (!(apiId ==~ /[1-9][0-9]*/) || !(apiHash ==~ /(?i)[0-9a-f]{32}/)) {
+            logger.warn("xArt Sh: no Telegram API credentials configured (expected; Shad auth is used instead).")
         }
     }
 }

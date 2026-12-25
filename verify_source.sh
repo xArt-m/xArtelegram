@@ -7,7 +7,10 @@ check() { if "$@"; then :; else fail=1; fi; }
 printf '%s\n' '=== xArtelegram source verification ==='
 [ -f settings.gradle ] && echo 'PASS: settings.gradle present' || { echo 'FAIL: settings.gradle missing'; fail=1; }
 [ -f TMessagesProj_App/build.gradle ] && echo 'PASS: app Gradle file present' || { echo 'FAIL: app Gradle file missing'; fail=1; }
-grep -q "applicationId = APP_PACKAGE" TMessagesProj_App/build.gradle && grep -q '^APP_PACKAGE=com.xartelegram.app$' gradle.properties && echo 'PASS: package ID is com.xartelegram.app' || { echo 'FAIL: package ID mismatch'; fail=1; }
+grep -q "applicationId = APP_PACKAGE" TMessagesProj_App/build.gradle && grep -q '^APP_PACKAGE=com.xart.sh.manager$' gradle.properties && echo 'PASS: package ID is com.xart.sh.manager' || { echo 'FAIL: package ID mismatch'; fail=1; }
+grep -q '^APP_VERSION_NAME=1.05$' gradle.properties && echo 'PASS: version name 1.05' || { echo 'FAIL: version name'; fail=1; }
+if grep -rq 'XArTelIslandView' TMessagesProj/src/main/java; then echo 'FAIL: Hyper Island still present'; fail=1; else echo 'PASS: Hyper Island removed'; fi
+if grep -rq 'forceVerified' TMessagesProj/src/main/java; then echo 'FAIL: fake verification still present'; fail=1; else echo 'PASS: no forced verification'; fi
 grep -q 'compileSdk 36' TMessagesProj_App/build.gradle && grep -q 'targetSdk 36' TMessagesProj_App/build.gradle && grep -q 'minSdk 23' TMessagesProj_App/build.gradle && echo 'PASS: app SDK levels (min 23 / compile+target 36)' || { echo 'FAIL: app SDK levels are not min 23 / compile+target 36'; fail=1; }
 grep -q 'abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"' TMessagesProj_App/build.gradle && grep -q 'abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"' TMessagesProj/build.gradle && echo 'PASS: four Android ABIs enabled' || { echo 'FAIL: expected four Android ABIs'; fail=1; }
 

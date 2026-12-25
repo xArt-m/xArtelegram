@@ -1,17 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppName">xArTel</string>
+    <string name="AppName">xArt Sh</string>
     <string name="XArSupportInfo">Questions, bugs or logs for xArTel? Write to @iDofss right here in Telegram.\n\nxArTel is an unofficial Telegram client.</string>
     <string name="XArUnofficial">xArTel, an unofficial Telegram client</string>
-    <string name="AppNameBeta">xArTel</string>
+    <string name="AppNameBeta">xArt Sh</string>
     <string name="XArtGroup">xArt Group</string>
     <string name="XArtGroupInfo">Join the official xArt community chat.</string>
     <string name="XArtVerifiedBy">This user is verified by xArt</string>
     <string name="XArtOwnership">مالکیت اپلیکیشن xArt و xArtel unofficial</string>
-    <string name="XArtIslandAccounts">Accounts &amp; proxies</string>
-    <string name="XArtIslandProxyOn">Proxy: %1$s</string>
-    <string name="XArtIslandProxyOff">Proxy disabled</string>
-    <string name="XArtIslandAccount">Account %1$d</string>
+    <string name="ShadAccounts">Shad accounts</string>
+    <string name="ShadAccountsInfo">Add and manage your Shad accounts</string>
+    <string name="ShadLoginTitle">xArt Sh — add Shad account</string>
+    <string name="ShadLoginSubtitle">Sign in with a real Shad account. All of your Shad conversations appear in one unified inbox.</string>
+    <string name="ShadLoginPhoneHint">Phone number</string>
+    <string name="ShadLoginPassKeyHint">Two-step password</string>
+    <string name="ShadLoginCodeHint">Verification code</string>
+    <string name="ShadLoginContinue">Continue</string>
+    <string name="ShadLoginVerify">Verify and sign in</string>
+    <string name="ShadLoginSendingCode">Sending verification code…</string>
+    <string name="ShadLoginCodeSent">Code sent. Enter it to finish signing in.</string>
+    <string name="ShadLoginVerifying">Verifying with Shad…</string>
+    <string name="ShadLoginSuccess">Shad account added</string>
+    <string name="ShadLoginInvalidPhone">Enter a valid mobile number.</string>
+    <string name="ShadLoginPassKeyNeeded">This account has two-step verification. Enter its password.</string>
+    <string name="ShadLoginInvalidPassKey">Incorrect two-step password. Try again.</string>
+    <string name="ShadLoginNoCodeHash">Shad did not return a code hash. Request a new code.</string>
+    <string name="ShadLoginEnterCode">Enter the verification code.</string>
     <string name="LanguageName">English</string>
     <string name="English">English</string>
     <string name="LanguageNameInEnglish">English</string>
