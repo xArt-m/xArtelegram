@@ -8,8 +8,11 @@ package org.telegram.messenger.shadservice.config;
  */
 public final class ShadServiceConfig {
 
-    /** DC discovery endpoint (GET). Primary source of API hosts. */
+    /** DC discovery endpoint. Primary source of API hosts. */
     public static final String DC_DISCOVERY_URL = "https://shgetdcmess.iranlms.ir/";
+
+    /** Plain service-metadata endpoint used before the first encrypted RPC. */
+    public static final String SERVICE_BASE_INFO_URL = "https://shservicesbase.iranlms.ir/";
 
     /** Outer wire protocol version. */
     public static final String API_VERSION = "6";
@@ -21,14 +24,11 @@ public final class ShadServiceConfig {
     public static final String DEFAULT_CLIENT_IDENTITY = "Main/4.4.26/Web";
 
     /**
-     * Built-in API hosts used only if discovery yields nothing.
-     * Discovery is primary; these are last-resort fallbacks.
+     * Discovery is mandatory. There is deliberately no built-in API host list:
+     * a stale or guessed endpoint must never receive credentials or messages.
      */
-    public static final String[] FALLBACK_HOSTS = {
-            "shadmessenger125.iranlms.ir",
-            "shadmessenger180.iranlms.ir",
-            "shadmessenger152.iranlms.ir"
-    };
+    public static final int DISCOVERY_MAX_ATTEMPTS = 2;
+    public static final long DISCOVERY_BACKOFF_MS = 500L;
 
     /** RSA size used by the maintained Shad client implementation. */
     public static final int RSA_KEY_SIZE_BITS = 2048;

@@ -27,6 +27,18 @@ protocol evidence to reconcile, not proof of a live response:
 
 ## Decisions implemented in this working tree
 
+- Discovery is now mandatory and has no built-in API-host fallback. The
+  reference POST `getDCs` envelope is retried at most twice with bounded
+  backoff. `getBaseInfo` uses its own api_version 0 POST envelope and is
+  reported independently; its failure is not presented as an API connection.
+- Both observed discovery shapes are parsed: direct `default_api_urls` and
+  `API` code maps selected by `default_api`/`default_apis`. Socket and storage
+  endpoints are excluded from API host selection. A healthy discovered host is
+  reused; only read RPCs may fail over after a network error, while auth and
+  mutating RPCs are never replayed on another host after ambiguity.
+- A sandbox-only, credential-free attempt to POST getDCs and getBaseInfo on
+  2026-12-26 ended in TLS/EOF for both endpoints. No valid server response,
+  discovered live host, or live connection is claimed.
 - `sendCode` sends the phone, nullable passkey, and SMS send type; it does not
   send `public_key`.
 - A fresh RSA key pair is generated immediately before `signIn`; `signIn` sends
@@ -70,12 +82,15 @@ protocol evidence to reconcile, not proof of a live response:
 
 ## Verification performed here
 
-- `javalang` syntax parsing: 23 Shad service/test Java files parsed with zero
-  syntax errors. This is **not** a Java/Android type-check or APK build.
+- `javalang` syntax parsing: the Shad service/test sources, including the new
+  Discovery/host-ordering tests, parsed with zero syntax errors. This is
+  **not** a Java/Android type-check or APK build.
 - `git diff --check`: passed at the time of this audit.
 - Added offline JUnit sources for passphrase, auth transform, temporary
-  session shape, auth shape, and pending-registration state. They have not
-  been executed locally because this sandbox has no Android SDK/JDK toolchain.
+  session shape, auth shape, pending-registration state, Discovery response
+  shapes, and sticky/bounded host ordering. They have not been executed locally
+  because this sandbox has no Android SDK/JDK toolchain; CI is the build gate,
+  not a live protocol test.
 
 ## Required real-device/network gates (unrun)
 

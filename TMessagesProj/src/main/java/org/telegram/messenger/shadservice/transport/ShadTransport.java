@@ -58,11 +58,17 @@ public class ShadTransport {
 
     private volatile List<String> discoveredHosts;
     private volatile long discoveredAtMs;
+    /** Last host which returned a valid API response; reused until it fails. */
+    private volatile String selectedHost;
 
     // ------------------------------------------------------------- discovery
 
+    /**
+     * Return only hosts obtained from the current Discovery response. A healthy
+     * selected host stays first; callers use failover only after a network error.
+     */
     @NonNull
-    public synchronized List<String> candidateHosts() {
+    public synchronized List<String> candidateHosts() throws ShadException {
         long now = System.currentTimeMillis();
         List<String> hosts = discoveredHosts;
         if (hosts == null || hosts.isEmpty() || now - discoveredAtMs > ShadServiceConfig.DISCOVERY_CACHE_MS) {
@@ -75,91 +81,157 @@ public class ShadTransport {
         }
         Set<String> all = new LinkedHashSet<>();
         if (hosts != null) {
-            all.addAll(hosts);
-        }
-        for (String h : ShadServiceConfig.FALLBACK_HOSTS) {
-            String normalized = normalizeHost(h);
-            if (normalized != null) {
-                all.add(normalized);
+            if (selectedHost != null) {
+                String normalized = normalizeHost(selectedHost);
+                if (normalized != null && hosts.contains(normalized)) {
+                    all.add(normalized);
+                }
             }
+            all.addAll(hosts);
         }
         return new ArrayList<>(all);
     }
 
     @NonNull
-    private List<String> discoverHosts() {
+    private List<String> discoverHosts() throws ShadException {
         List<String> out = new ArrayList<>();
-        // The public references disagree on discovery HTTP method/shape. Try
-        // the documented POST first, then GET, and accept only validated hosts.
-        try {
-            JSONObject request = new JSONObject();
-            request.put("api_version", "4");
-            request.put("method", "getDCs");
-            request.put("data", new JSONObject());
-            request.put("client", clientMeta());
-            String discoveryHost = normalizeHost(ShadServiceConfig.DC_DISCOVERY_URL);
-            if (discoveryHost == null) {
-                throw ShadException.protocol("invalid discovery host");
-            }
-            JSONObject response = postJson(discoveryHost, request);
-            parseDiscovery(response, out);
-            ShadDiagnostics.log("dc-discovery", "transport=post hosts=" + out.size());
-        } catch (Exception postError) {
-            ShadDiagnostics.logError("dc-discovery-post", postError);
+        ShadException lastError = null;
+        // Use the reference POST envelope with a bounded retry/backoff. The
+        // endpoint is fixed by Discovery itself, not by a server-list fallback.
+        for (int attempt = 0; attempt < ShadServiceConfig.DISCOVERY_MAX_ATTEMPTS; attempt++) {
             try {
-                getDiscovery(out);
-                ShadDiagnostics.log("dc-discovery", "transport=get hosts=" + out.size());
-            } catch (Exception getError) {
-                ShadDiagnostics.logError("dc-discovery-get", getError);
+                JSONObject request = new JSONObject();
+                request.put("api_version", "4");
+                request.put("method", "getDCs");
+                request.put("data", new JSONObject());
+                request.put("client", clientMeta());
+                String discoveryHost = normalizeHost(ShadServiceConfig.DC_DISCOVERY_URL);
+                if (discoveryHost == null) {
+                    throw ShadException.protocol("invalid discovery host");
+                }
+                JSONObject response = postJson(discoveryHost, request);
+                out = parseDiscovery(response);
+                ShadDiagnostics.log("dc-discovery", "transport=post hosts=" + out.size());
+                lastError = null;
+                break;
+            } catch (Exception postError) {
+                lastError = asShadException(postError);
+                ShadDiagnostics.logError("dc-discovery-post", postError);
+                if (attempt + 1 < ShadServiceConfig.DISCOVERY_MAX_ATTEMPTS) {
+                    sleepBackoff(attempt);
+                }
             }
+        }
+        // Do not invent a GET discovery variant: the reference envelope is a
+        // POST with method=getDCs. A different method is not silently guessed.
+        // getBaseInfo is independent metadata discovery. Its failure must not
+        // be hidden, but it also must not be mistaken for a working API RPC.
+        try {
+            getBaseInfo();
+            ShadDiagnostics.log("base-info", "result=OK");
+        } catch (Exception baseInfoError) {
+            ShadDiagnostics.logError("base-info", baseInfoError);
+        }
+        if (out.isEmpty() && lastError != null) {
+            throw lastError;
         }
         return out;
     }
 
-    private void getDiscovery(@NonNull List<String> out) throws Exception {
-        HttpURLConnection conn = null;
+    /** Plain getBaseInfo request from the public IranLMS reference envelope. */
+    @NonNull
+    public JSONObject getBaseInfo() throws ShadException {
         try {
-            String host = normalizeHost(ShadServiceConfig.DC_DISCOVERY_URL);
+            JSONObject request = new JSONObject();
+            request.put("method", "getBaseInfo");
+            request.put("api_version", "0");
+            request.put("data", new JSONObject());
+            request.put("client", clientMeta());
+            String host = normalizeHost(ShadServiceConfig.SERVICE_BASE_INFO_URL);
             if (host == null) {
-                throw ShadException.protocol("invalid discovery host");
+                throw ShadException.protocol("invalid base-info host");
             }
-            conn = (HttpURLConnection) new URL("https://" + host + "/").openConnection(Proxy.NO_PROXY);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(ShadServiceConfig.CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(ShadServiceConfig.READ_TIMEOUT_MS);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                throw ShadException.network("discovery HTTP " + code, null);
-            }
-            String body = readBody(conn.getInputStream());
-            parseDiscovery(new JSONObject(body), out);
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            JSONObject response = postJson(host, request);
+            checkPlainStatus(response, "getBaseInfo");
+            return response;
+        } catch (ShadException e) {
+            throw e;
+        } catch (Exception e) {
+            throw ShadException.protocol("could not build getBaseInfo request");
         }
     }
 
-    private static void parseDiscovery(@NonNull JSONObject root, @NonNull List<String> out) {
-        if (root.has("status") && !"OK".equals(root.optString("status", ""))) {
-            return;
+    @NonNull
+    private static ShadException asShadException(@NonNull Exception error) {
+        if (error instanceof ShadException) {
+            return (ShadException) error;
         }
+        return ShadException.network("discovery transport failure: " + error.getClass().getSimpleName(), error);
+    }
+
+    private static void sleepBackoff(int attempt) {
+        try {
+            Thread.sleep(ShadServiceConfig.DISCOVERY_BACKOFF_MS * (1L << Math.min(attempt, 3)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Parse both observed getDCs shapes without confusing DC codes with URLs.
+     * `default_api`/`default_apis` select entries from the API map; direct URL
+     * lists are accepted as well. Socket and storage entries are never added to
+     * this API host list.
+     */
+    @NonNull
+    static List<String> parseDiscovery(@NonNull JSONObject root) throws ShadException {
+        checkPlainStatus(root, "getDCs");
         JSONObject data = root.optJSONObject("data");
-        JSONObject src = data != null ? data : root;
-        addHosts(out, src.optJSONArray("default_api_urls"));
-        addHosts(out, src.optJSONArray("default_apis"));
-        addHosts(out, src.optJSONArray("apis"));
-        addHost(out, src.opt("API"));
-        addHost(out, src.opt("api"));
-        addHost(out, src.opt("default_api"));
-        // Some discovery responses use a map of DC code -> endpoint.
-        JSONObject apiMap = src.optJSONObject("API");
+        if (data == null) {
+            throw ShadException.protocol("getDCs response has no data object");
+        }
+        JSONObject apiMap = data.optJSONObject("API");
+        if (apiMap == null) {
+            apiMap = data.optJSONObject("api");
+        }
+        List<String> out = new ArrayList<>();
+        addResolvedHost(out, data.opt("default_api"), apiMap);
+        addResolvedHosts(out, data.opt("default_apis"), apiMap);
+        addHosts(out, data.optJSONArray("default_api_urls"));
+        addHosts(out, data.optJSONArray("apis"));
         if (apiMap != null) {
             Iterator<String> keys = apiMap.keys();
             while (keys.hasNext()) {
                 addHost(out, apiMap.opt(keys.next()));
             }
+        }
+        if (out.isEmpty()) {
+            throw ShadException.protocol("getDCs returned no usable API hosts");
+        }
+        return out;
+    }
+
+    private static void addResolvedHosts(@NonNull List<String> out, @Nullable Object value,
+                                         @Nullable JSONObject apiMap) {
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) {
+                addResolvedHost(out, array.opt(i), apiMap);
+            }
+        } else {
+            addResolvedHost(out, value, apiMap);
+        }
+    }
+
+    private static void addResolvedHost(@NonNull List<String> out, @Nullable Object value,
+                                        @Nullable JSONObject apiMap) {
+        if (value == null || value == JSONObject.NULL) {
+            return;
+        }
+        if (apiMap != null && value instanceof String && apiMap.has((String) value)) {
+            addHost(out, apiMap.opt((String) value));
+        } else {
+            addHost(out, value);
         }
     }
 
@@ -270,31 +342,7 @@ public class ShadTransport {
             throw ShadException.protocol("request envelope build failed");
         }
 
-        ShadException lastNet = null;
-        boolean failover = allowsFailover(method);
-        for (String host : candidateHosts()) {
-            try {
-                JSONObject response = unwrap(postJson(host, outer), passphrase, method);
-                ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=ok");
-                return response;
-            } catch (ShadException e) {
-                if (e.kind == ShadException.FailureKind.NETWORK) {
-                    lastNet = e;
-                    ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=network-fail");
-                    // Repeating a mutating RPC on another host can duplicate a
-                    // send/delete/reaction after an ambiguous network failure.
-                    if (!failover) {
-                        throw e;
-                    }
-                    continue;
-                }
-                throw e;
-            }
-        }
-        if (lastNet != null) {
-            throw lastNet;
-        }
-        throw ShadException.network("no candidate Shad hosts", null);
+        return executeRpc("rpc", method, outer, passphrase, allowsFailover(method));
     }
 
     /** Pre-authentication sendCode/signIn envelope using tmp_session. */
@@ -329,33 +377,78 @@ public class ShadTransport {
             throw ShadException.protocol("handshake envelope build failed");
         }
 
-        ShadException lastNet = null;
-        for (String host : candidateHosts()) {
-            try {
-                JSONObject response = unwrap(postJson(host, outer), passphrase, method);
-                ShadDiagnostics.log("handshake", "method=" + method + " host=" + host + " result=ok");
-                return response;
-            } catch (ShadException e) {
-                if (e.kind == ShadException.FailureKind.NETWORK) {
-                    lastNet = e;
-                    // Do not repeat signIn/sendCode after an ambiguous failure;
-                    // the caller can explicitly request a fresh login attempt.
-                    if ("signIn".equals(method) || "sendCode".equals(method)) {
-                        throw e;
-                    }
-                    continue;
-                }
-                throw e;
-            }
-        }
-        if (lastNet != null) {
-            throw lastNet;
-        }
-        throw ShadException.network("no candidate Shad hosts", null);
+        // Authentication requests are never replayed on another DC after an
+        // ambiguous network failure: the server may already have processed them.
+        return executeRpc("handshake", method, outer, passphrase, false);
     }
 
     private static boolean allowsFailover(@NonNull String method) {
         return method.startsWith("get") || "getDCs".equals(method);
+    }
+
+    /** Execute against the sticky discovered host, with bounded read failover. */
+    @NonNull
+    private JSONObject executeRpc(@NonNull String stage, @NonNull String method,
+                                  @NonNull JSONObject outer, @NonNull String passphrase,
+                                  boolean failover) throws ShadException {
+        List<String> allHosts = candidateHosts();
+        if (allHosts.isEmpty()) {
+            throw ShadException.network("no discovery-provided Shad API hosts", null);
+        }
+        List<String> hosts = hostsForRequest(allHosts, selectedHost, failover);
+        ShadException lastNetwork = null;
+        for (int i = 0; i < hosts.size(); i++) {
+            String host = hosts.get(i);
+            try {
+                JSONObject response = unwrap(postJson(host, outer), passphrase, method);
+                selectedHost = host;
+                ShadDiagnostics.log(stage, "method=" + method + " host=" + host + " result=ok");
+                return response;
+            } catch (ShadException e) {
+                if (e.kind == ShadException.FailureKind.NETWORK) {
+                    lastNetwork = e;
+                    ShadDiagnostics.log(stage, "method=" + method + " host=" + host + " result=network-fail");
+                    if (!failover || i + 1 >= hosts.size()) {
+                        throw e;
+                    }
+                    sleepBackoff(i);
+                    continue;
+                }
+                // A JSON protocol/server response is a valid API response. Do
+                // not rotate servers merely because the RPC returned an error.
+                throw e;
+            }
+        }
+        if (lastNetwork != null) {
+            throw lastNetwork;
+        }
+        throw ShadException.network("no candidate Shad hosts", null);
+    }
+
+    /** Pure host-ordering rule, separated for offline regression tests. */
+    @NonNull
+    static List<String> hostsForRequest(@NonNull List<String> allHosts,
+                                        @Nullable String selected, boolean failover) {
+        List<String> hosts = new ArrayList<>();
+        if (allHosts.isEmpty()) {
+            return hosts;
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        String preferred = selected != null ? normalizeHost(selected) : null;
+        if (preferred != null && allHosts.contains(preferred)) {
+            hosts.add(preferred);
+            seen.add(preferred);
+        }
+        if (failover) {
+            for (String host : allHosts) {
+                if (seen.add(host)) {
+                    hosts.add(host);
+                }
+            }
+        } else if (hosts.isEmpty()) {
+            hosts.add(allHosts.get(0));
+        }
+        return hosts;
     }
 
     /**
@@ -433,6 +526,15 @@ public class ShadTransport {
 
     private static boolean hasStatusFields(@NonNull JSONObject object) {
         return object.has("status") || object.has("status_det");
+    }
+
+    /** Validate the explicit status of a plain discovery/metadata response. */
+    static void checkPlainStatus(@NonNull JSONObject object, @NonNull String method)
+            throws ShadException {
+        if (!hasStatusFields(object)) {
+            throw ShadException.protocol("plain response has no status for method=" + method);
+        }
+        checkStatusFields(object, method);
     }
 
     /**

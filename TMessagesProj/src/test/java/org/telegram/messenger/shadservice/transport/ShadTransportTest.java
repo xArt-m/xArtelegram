@@ -11,6 +11,8 @@ import org.telegram.messenger.shadservice.crypto.WireCrypto;
 import org.telegram.messenger.shadservice.errors.ShadException;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 /** Response-envelope tests use no sockets and no Android runtime. */
 public class ShadTransportTest {
@@ -122,6 +124,56 @@ public class ShadTransportTest {
         assertNull(ShadTransport.normalizeHost("https://iranlms.ir.example.com/"));
         assertNull(ShadTransport.normalizeHost("https://shadmessenger125.iranlms.ir/api"));
         assertNull(ShadTransport.normalizeHost("https://user@shadmessenger125.iranlms.ir/"));
+    }
+
+    @Test
+    public void discoveryResolvesDcCodesWithoutTreatingSocketOrStorageAsApi() throws Exception {
+        JSONObject root = new JSONObject("{\"status\":\"OK\",\"status_det\":\"OK\",\"data\":{"
+                + "\"API\":{\"1\":\"https://shadmessenger101.iranlms.ir/\","
+                + "\"2\":\"https://shadmessenger102.iranlms.ir/\"},"
+                + "\"default_api\":\"2\",\"default_apis\":[\"1\",\"2\"],"
+                + "\"socket\":{\"1\":\"wss://shsocket1.iranlms.ir:80\"},"
+                + "\"storages\":{\"1\":\"https://shstorage501.iranlms.ir/GetFile.ashx\"}}}");
+        List<String> hosts = ShadTransport.parseDiscovery(root);
+        assertEquals(Arrays.asList(
+                "shadmessenger102.iranlms.ir",
+                "shadmessenger101.iranlms.ir"), hosts);
+        assertTrue(!hosts.contains("shsocket1.iranlms.ir:80"));
+        assertTrue(!hosts.contains("shstorage501.iranlms.ir"));
+    }
+
+    @Test
+    public void discoveryAcceptsDirectUrlsAndRejectsMissingOrUnsuccessfulData() throws Exception {
+        JSONObject direct = new JSONObject("{\"status\":\"OK\",\"data\":{"
+                + "\"default_api_urls\":[\"https://shadmessenger125.iranlms.ir\"]}}");
+        assertEquals(Arrays.asList("shadmessenger125.iranlms.ir"),
+                ShadTransport.parseDiscovery(direct));
+        try {
+            ShadTransport.parseDiscovery(new JSONObject(
+                    "{\"status\":\"ERROR\",\"status_det\":\"INVALID_INPUT\",\"data\":{}}"));
+            fail("unsuccessful discovery response accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.SERVER, expected.kind);
+        }
+        try {
+            ShadTransport.parseDiscovery(new JSONObject(
+                    "{\"status\":\"OK\",\"data\":{\"API\":{}}}"));
+            fail("empty discovery host list accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
+
+    @Test
+    public void requestHostOrderingIsStickyAndMutatingCallsDoNotFailover() {
+        List<String> discovered = Arrays.asList(
+                "shadmessenger101.iranlms.ir", "shadmessenger102.iranlms.ir");
+        assertEquals(Arrays.asList("shadmessenger102.iranlms.ir"),
+                ShadTransport.hostsForRequest(discovered, "shadmessenger102.iranlms.ir", false));
+        assertEquals(Arrays.asList("shadmessenger102.iranlms.ir", "shadmessenger101.iranlms.ir"),
+                ShadTransport.hostsForRequest(discovered, "shadmessenger102.iranlms.ir", true));
+        assertEquals(Arrays.asList("shadmessenger101.iranlms.ir"),
+                ShadTransport.hostsForRequest(discovered, "not-discovered.invalid", false));
     }
 
     @Test
