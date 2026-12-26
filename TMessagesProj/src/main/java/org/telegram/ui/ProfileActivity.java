@@ -15450,7 +15450,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             }
                         }
                         if (freeAccount >= 0) {
-                            f.presentFragment(new LoginActivity(freeAccount));
+                            f.presentFragment(new org.telegram.messenger.shadservice.ui.ShadLoginFragment());
                         }
                     }).withLink("tg://settings/edit/add-account"),
                     // TODO:

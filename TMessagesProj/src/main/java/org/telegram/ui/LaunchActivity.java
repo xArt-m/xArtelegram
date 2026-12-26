@@ -2912,7 +2912,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                                     cancelDeleteProgressDialog.dismiss();
                                     if (error == null) {
-                                        presentFragment(new LoginActivity().cancelAccountDeletion(finalPhone, params, (TLRPC.TL_auth_sentCode) response));
+                                        // xA Sh rebuild: Telegram account-deletion login flow disabled (no MTProto in Shad app).
                                     } else {
                                         AlertsCreator.processError(currentAccount, error, getActionBarLayout().getLastFragment(), req);
                                     }
@@ -3441,20 +3441,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public void openEmailSettings(TL_account.Password currentPassword) {
-        final LoginActivity loginActivity = new LoginActivity().changeEmail(() -> {
-            Bulletin.LottieLayout layout = new Bulletin.LottieLayout(this, null);
-            layout.setAnimation(R.raw.email_check_inbox);
-            layout.textView.setText(LocaleController.getString(R.string.YourLoginEmailChangedSuccess));
-            int duration = Bulletin.DURATION_SHORT;
-
-            BaseFragment fragment = getLastFragment();
-            if (fragment != null) {
-                Bulletin.make(fragment, layout, duration).show();
-                try {
-                    fragment.fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                } catch (Exception ignored) {}
-            }
-        });
+        // xA Sh rebuild: Telegram email-login flow removed; Shad login only.
+        final BaseFragment loginActivity = new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
 
         if (currentPassword != null && currentPassword.login_email_pattern != null) {
             SpannableStringBuilder spannable = SpannableStringBuilder.valueOf(currentPassword.login_email_pattern);
