@@ -555,6 +555,50 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
     }
 
     @Nullable
+    // ------------------------------------------------------- account ownership
+
+    /**
+     * xA Sh (U3): which Shad account owns this synthetic conversation, rendered as a
+     * subtle badge next to the peer name. Returned only when MORE THAN ONE account is
+     * connected — a single-account setup keeps the untouched stock look. The label is
+     * derived from real session data (phone tail), never invented.
+     */
+    @Nullable
+    private synchronized String accountBadge(long dialogId) {
+        try {
+            ShadAccountManager manager = ShadAccountManager.getInstance(appContext);
+            if (manager == null || manager.size() < 2) {
+                return null;
+            }
+            String[] conv = dialogToConv.get(dialogId);
+            if (conv == null || conv[0] == null) {
+                return null;
+            }
+            ShadAccount account = manager.get(conv[0]);
+            if (account == null) {
+                return null;
+            }
+            String phone = account.session != null ? account.session.phoneNumber : null;
+            if (!TextUtils.isEmpty(phone) && phone.length() >= 4) {
+                return "…" + phone.substring(phone.length() - 4);
+            }
+            String label = account.getLabel();
+            return TextUtils.isEmpty(label) ? null : label;
+        } catch (Throwable ignore) {
+            return null;
+        }
+    }
+
+    /** Appends the account badge to a display name, keeping the name itself intact. */
+    @NonNull
+    private static String withAccountBadge(@Nullable String name, @Nullable String badge) {
+        String base = name == null ? "" : name.trim();
+        if (badge == null) {
+            return base;
+        }
+        return base.isEmpty() ? badge : base + " · " + badge;
+    }
+
     private TLRPC.User buildPeerUser(@NonNull ShadModels.ShadChat chat, long dialogId) {
         if (chat.type == 1 || chat.type == 2) {
             return null;
@@ -589,6 +633,8 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         user.contact = chat.contact;
         user.phone = chat.phone;
         user.username = chat.username;
+        // xA Sh (U3): subtle owning-account badge (multi-account only); see accountBadge().
+        user.last_name = withAccountBadge(user.last_name, accountBadge(dialogId));
         user.photo = new TLRPC.TL_userProfilePhotoEmpty();
         TLRPC.TL_userStatusOffline status = new TLRPC.TL_userStatusOffline();
         status.expires = (int) (System.currentTimeMillis() / 1000);
@@ -611,7 +657,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
             result = new TLRPC.TL_chat();
         }
         result.id = -dialogId;
-        result.title = chat.title != null ? chat.title : "";
+        result.title = withAccountBadge(chat.title != null ? chat.title : "", accountBadge(dialogId));
         result.username = chat.username;
         result.photo = new TLRPC.TL_chatPhotoEmpty();
         result.participants_count = 0;

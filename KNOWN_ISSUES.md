@@ -10,11 +10,15 @@
 2. **No compile run locally.** `javac`/Android SDK are unavailable in the sandbox; the
    GitHub Actions build is the compiler of record. New/rewritten Java was signature- and
    brace-checked against the existing codebase before pushing.
-3. **Chat list / conversation screens** still render through Telegram's original
-   `DialogsActivity` data path for the Telegram-derived UI shell; the Shad unified inbox
-   (`UnifiedInbox`) is the account-aware data layer to bind into the chat list. Binding
-   the full Telegram message-cell pipeline to Shad models is the next engineering step
-   and must not be faked.
+3. **Chat list binding status (corrected 2026-12-26, verified against the merged code).**
+   The stock `DialogsActivity` IS fed by Shad data: `xart/ShadUnifiedAdapter` seeds one
+   synthetic dialog per Shad conversation of every account (own `dialogId` space,
+   persisted registry, history enrichment) and intercepts send/edit/delete/forward/
+   reaction/typing so the operation runs on the owning account (`SendMessagesHelper`,
+   `MessagesController`). What is still missing: a per-account filter/tab UI, and the
+   owning-account indicator is currently a name suffix (`Name · …9225`, only when more
+   than one account is connected) instead of a dedicated cell badge. None of this is
+   device-verified yet.
 4. **Bottom navigation** is now exactly Chats / Accounts / Settings (`MainTabsActivity`:
    positions 0/1/2, News & Calls tabs hidden and never added). Legacy News/Calls/Profile
    tab objects remain allocated but invisible to avoid breaking the fragile pager contract.
