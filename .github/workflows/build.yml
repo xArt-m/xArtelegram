@@ -2,7 +2,6 @@ name: Build xArtelegram APK
 on: workflow_dispatch
 permissions:
   contents: read
-  issues: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,18 +43,6 @@ jobs:
           name: shad-unit-test-log
           path: ${{ runner.temp }}/shad-tests.log
           if-no-files-found: error
-      - name: Publish Shad test diagnostics
-        if: steps.shad-tests.outcome == 'failure'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo "Automated CI diagnostics for run $GITHUB_RUN_ID"
-            echo
-            tail -n 240 "$RUNNER_TEMP/shad-tests.log"
-          } > "$RUNNER_TEMP/shad-diagnostics.md"
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "Shad CI diagnostics $GITHUB_RUN_ID" --body-file "$RUNNER_TEMP/shad-diagnostics.md"
       - name: Fail if Shad tests failed
         if: steps.shad-tests.outcome == 'failure'
         run: exit 1
