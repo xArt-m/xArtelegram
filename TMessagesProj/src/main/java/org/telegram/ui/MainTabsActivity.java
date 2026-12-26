@@ -371,7 +371,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
-        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> { presentFragment(new org.telegram.messenger.shadservice.ui.ShadLoginFragment()); return true; }); // long-press Contacts = add Shad account
+        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> { presentFragment(new LoginActivity()); return true; }); // long-press Accounts = add Shad account
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
         tabs[INDEX_SETTINGS].setOnLongClickListener(this::openAccountSelector);
 
@@ -702,7 +702,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                     freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
                 }
                 if (freeAccounts > 0 && availableAccount != null) {
-                    presentFragment(new org.telegram.messenger.shadservice.ui.ShadLoginFragment());
+                    presentFragment(new LoginActivity(availableAccount));
                 } else if (!UserConfig.hasPremiumOnAccounts()) {
                     showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
                 }

@@ -1140,9 +1140,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private BaseFragment getClientNotActivatedFragment() {
-        // xA Sh rebuild: Shad authentication only. The stock Telegram login
-        // screen is never presented in the Shad application.
-        return new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
+        // xA Sh: ORIGINAL Telegram login UI preserved exactly (screens,
+        // layout, steps); its backend branches run the real Shad protocol
+        // via shadservice AuthRepository. No Telegram auth is ever used.
+        return new LoginActivity();
     }
 
     public FireworksOverlay getFireworksOverlay() {
@@ -2912,7 +2913,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                                     cancelDeleteProgressDialog.dismiss();
                                     if (error == null) {
-                                        // xA Sh rebuild: Telegram account-deletion login flow disabled (no MTProto in Shad app).
+                                        presentFragment(new LoginActivity().cancelAccountDeletion(finalPhone, params, (TLRPC.TL_auth_sentCode) response));
                                     } else {
                                         AlertsCreator.processError(currentAccount, error, getActionBarLayout().getLastFragment(), req);
                                     }
@@ -3441,8 +3442,20 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public void openEmailSettings(TL_account.Password currentPassword) {
-        // xA Sh rebuild: Telegram email-login flow removed; Shad login only.
-        final BaseFragment loginActivity = new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
+        final LoginActivity loginActivity = new LoginActivity().changeEmail(() -> {
+            Bulletin.LottieLayout layout = new Bulletin.LottieLayout(this, null);
+            layout.setAnimation(R.raw.email_check_inbox);
+            layout.textView.setText(LocaleController.getString(R.string.YourLoginEmailChangedSuccess));
+            int duration = Bulletin.DURATION_SHORT;
+
+            BaseFragment fragment = getLastFragment();
+            if (fragment != null) {
+                Bulletin.make(fragment, layout, duration).show();
+                try {
+                    fragment.fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                } catch (Exception ignored) {}
+            }
+        });
 
         if (currentPassword != null && currentPassword.login_email_pattern != null) {
             SpannableStringBuilder spannable = SpannableStringBuilder.valueOf(currentPassword.login_email_pattern);
