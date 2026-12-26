@@ -44,9 +44,6 @@ import java.util.List;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
-import java.security.spec.MGF1ParameterSpec;
-import java.security.spec.OAEPParameterSpec;
-import javax.crypto.spec.PSource;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class ShadWireCrypto {
@@ -217,14 +214,27 @@ public final class ShadWireCrypto {
         return Base64.decode(s, Base64.DEFAULT);
     }
 
-    /** RSA-OAEP decrypt with explicit OAEP/MGF1 digests (probe variants). */
+    /**
+     * RSA-OAEP decrypt with explicit OAEP/MGF1 digests (probe variants),
+     * via the named JCA transformations (OAEPParameterSpec is unavailable
+     * in this compile SDK). Supported combos are the reference ones:
+     * SHA-1/MGF1-SHA-1 and SHA-256/MGF1-SHA-256; other combos throw
+     * InvalidAlgorithmParameterException and are recorded as failed attempts.
+     */
     @NonNull
     public static byte[] decryptRsaOaepSpec(@NonNull String privateKeyPem, @NonNull byte[] ciphertext,
                                             @NonNull String oaepDigest, @NonNull String mgfDigest) throws Exception {
+        String transformation;
+        if ("SHA-1".equals(oaepDigest) && "SHA-1".equals(mgfDigest)) {
+            transformation = "RSA/ECB/OAEPWithSHA-1AndMGF1Padding";
+        } else if ("SHA-256".equals(oaepDigest) && "SHA-256".equals(mgfDigest)) {
+            transformation = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+        } else {
+            throw new java.security.InvalidAlgorithmParameterException("unsupported OAEP combo: " + oaepDigest + "/" + mgfDigest);
+        }
         PrivateKey key = parsePrivateKey(privateKeyPem);
-        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key, new OAEPParameterSpec(oaepDigest, "MGF1",
-                new MGF1ParameterSpec(mgfDigest), PSource.PSpecified.DEFAULT));
+        Cipher cipher = Cipher.getInstance(transformation);
+        cipher.init(Cipher.DECRYPT_MODE, key);
         return cipher.doFinal(ciphertext);
     }
 
