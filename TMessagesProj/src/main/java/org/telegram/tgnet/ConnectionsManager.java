@@ -431,9 +431,14 @@ public class ConnectionsManager extends BaseController {
         // Other accounts keep stock behaviour untouched.
         if (currentAccount == 0) {
             try {
-                org.telegram.messenger.shad.ShadAccountManager shadAccounts =
-                        org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext);
-                if (shadAccounts != null && !shadAccounts.isEmpty()) {
+                boolean hasShadAccount = org.telegram.messenger.shadservice.service.ShadAccountService
+                        .getInstance(ApplicationLoader.applicationContext).hasAccounts();
+                if (!hasShadAccount) {
+                    org.telegram.messenger.shad.ShadAccountManager shadAccounts =
+                            org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext);
+                    hasShadAccount = shadAccounts != null && !shadAccounts.isEmpty();
+                }
+                if (hasShadAccount) {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("xA Sh: blocked MTProto request on shell account: " + object);
                     }

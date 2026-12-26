@@ -1130,6 +1130,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     private boolean hasShadAccount() {
         try {
+            if (org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(this).hasAccounts()) {
+                return true;
+            }
             return org.telegram.messenger.shad.ShadAccountManager.getInstance(this).size() > 0;
         } catch (Exception e) {
             return false;
@@ -1137,9 +1140,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private BaseFragment getClientNotActivatedFragment() {
-        // xA Sh: the ORIGINAL Telegram login UI, driven by the Shad backend
-        // state machine inside LoginActivity (Phone -> Password -> Code).
-        return new LoginActivity();
+        // xA Sh rebuild: Shad authentication only. The stock Telegram login
+        // screen is never presented in the Shad application.
+        return new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
     }
 
     public FireworksOverlay getFireworksOverlay() {
