@@ -13683,7 +13683,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             ThemeBind.textColor(proxyMenuSubItem.subtextView, Theme.key_groupcreate_sectionText, getResourceProvider());
             proxyMenuSubItem.setOnClickListener(v -> {
                 io.dismiss();
-                presentFragment(new ProxyListActivity());
+                // xA Sh: proxies are not part of the Shad transport.
+                presentFragment(new XArtAccountsActivity());
             });
 
             final SharedPreferences preferences = ApplicationLoader.applicationContext

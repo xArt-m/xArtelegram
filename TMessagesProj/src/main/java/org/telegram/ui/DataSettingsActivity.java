@@ -555,7 +555,10 @@ public class DataSettingsActivity extends BaseFragment {
                 builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 showDialog(builder.create());
             } else if (position == proxyRow) {
-                presentFragment(new ProxyListActivity());
+                // xA Sh: the Telegram proxy screen is inert in the Shad path (all
+                // requests bypass proxies), so this entry opens the REAL network
+                // status of the Shad connection instead of a dead feature.
+                presentFragment(new XArtAccountsActivity());
             } else if (position == enableStreamRow) {
                 SharedConfig.toggleStreamMedia();
                 TextCheckCell textCheckCell = (TextCheckCell) view;
@@ -725,7 +728,7 @@ public class DataSettingsActivity extends BaseFragment {
                         updateVoipUseLessData = false;
                     } else if (position == proxyRow) {
                         textCell.setIcon(0);
-                        textCell.setText(LocaleController.getString(R.string.ProxySettings), false);
+                        textCell.setText(LocaleController.getString(R.string.XArtNetworkStatus), false);
                     } else if (position == resetDownloadRow) {
                         textCell.setIcon(0);
                         textCell.setCanDisable(true);

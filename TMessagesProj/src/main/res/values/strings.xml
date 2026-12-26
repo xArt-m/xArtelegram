@@ -10870,6 +10870,8 @@
     <string name="XArtNoAccounts">No Shad account connected yet. Add your first account below.</string>
     <string name="XArtAccountActive">Active account</string>
     <string name="XArtUnread">unread</string>
+    <string name="XArtNetworkStatus">Network status</string>
+    <string name="XArtNetworkNotDiscovered">No Shad discovery result yet</string>
     <string name="XArtRemoveAccount">Remove account</string>
     <string name="XArtLoginTitle">Sign in to Shad</string>
     <string name="XArtShadInvalidInput">The Shad server rejected the entered data. Please check the phone number and the code, then try again.</string>

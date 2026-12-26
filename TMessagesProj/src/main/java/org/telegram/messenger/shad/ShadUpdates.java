@@ -25,6 +25,8 @@ import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.telegram.messenger.FileLog;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -79,6 +81,13 @@ public final class ShadUpdates {
         }
         loops.put(account.getId(), loop);
         loop.future = scheduler.schedule(loop, 0, TimeUnit.MILLISECONDS);
+        // Live channel (Shad update WebSocket). It only nudges the poll below;
+        // polling stays the source of truth for updates that are not pushed.
+        try {
+            org.telegram.messenger.shadservice.realtime.ShadRealtime.getInstance().attach(account);
+        } catch (Throwable t) {
+            FileLog.e(t);
+        }
     }
 
     public synchronized void stop(@NonNull String accountId) {
@@ -88,6 +97,23 @@ public final class ShadUpdates {
             if (loop.future != null) {
                 loop.future.cancel(true);
             }
+        }
+        try {
+            org.telegram.messenger.shadservice.realtime.ShadRealtime.getInstance().detach(accountId);
+        } catch (Throwable t) {
+            FileLog.e(t);
+        }
+    }
+
+    /**
+     * Run the next state poll for this account immediately (used when the live
+     * WebSocket pushes something). Throttling/dedup happens inside the loop, so
+     * a burst of pushes still produces exactly one extra poll.
+     */
+    public void requestImmediatePoll(@NonNull String accountId) {
+        Loop loop = loops.get(accountId);
+        if (loop != null) {
+            loop.nudge();
         }
     }
 
@@ -106,9 +132,42 @@ public final class ShadUpdates {
         boolean firstPoll = true;
         ShadAccount.Status lastDispatchedStatus;
         final Set<String> seen = ConcurrentHashMap.newKeySet();
+        // Guards against double-scheduling when a WebSocket push pulls the next
+        // poll forward while the current poll is still running (that would
+        // duplicate requests and multiply the loop on every push).
+        final Object schedLock = new Object();
+        final java.util.concurrent.atomic.AtomicBoolean running =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean pendingImmediate;
 
         Loop(@NonNull ShadAccount account) {
             this.account = account;
+        }
+
+        /** Pull the next poll forward; keeps the loop's own guard/backoff intact. */
+        void nudge() {
+            if (stopped) {
+                return;
+            }
+            synchronized (schedLock) {
+                pendingImmediate = true;
+                if (running.get()) {
+                    // A poll is in flight: its finally-block will honour the flag
+                    // and reschedule immediately. Scheduling here too would run
+                    // two loops for the same account.
+                    return;
+                }
+                try {
+                    ScheduledFuture<?> pending = future;
+                    if (pending != null) {
+                        pending.cancel(false);
+                    }
+                    interval = Math.min(interval, BASE_INTERVAL_MS);
+                    pendingImmediate = false;
+                    future = scheduler.schedule(this, 0, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignore) {
+                }
+            }
         }
 
         private void dispatchStatus(@NonNull ShadAccount.Status status, @Nullable String error) {
@@ -131,6 +190,11 @@ public final class ShadUpdates {
         @Override
         public void run() {
             if (stopped) {
+                return;
+            }
+            if (!running.compareAndSet(false, true)) {
+                // A second task for the same loop was already queued (nudge +
+                // periodic reschedule racing): drop it instead of double-polling.
                 return;
             }
             try {
@@ -255,8 +319,13 @@ public final class ShadUpdates {
                 dispatchStatus(ShadAccount.Status.CONNECTING, e.getMessage());
                 interval = Math.min(interval * 2, MAX_INTERVAL_MS);
             } finally {
-                if (!stopped && loops.containsKey(account.getId())) {
-                    future = scheduler.schedule(this, interval, TimeUnit.MILLISECONDS);
+                synchronized (schedLock) {
+                    running.set(false);
+                    if (!stopped && loops.containsKey(account.getId())) {
+                        long delay = pendingImmediate ? 0 : interval;
+                        pendingImmediate = false;
+                        future = scheduler.schedule(this, delay, TimeUnit.MILLISECONDS);
+                    }
                 }
             }
         }

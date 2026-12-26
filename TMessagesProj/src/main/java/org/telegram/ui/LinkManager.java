@@ -1039,7 +1039,9 @@ public class LinkManager {
             }
 
             if (!TextUtils.isEmpty(third) && "proxy".equalsIgnoreCase(second)) {
-                presentFragment(new ProxyListActivity());
+                // xA Sh: no proxy exists in the Shad transport, so the deep link
+                // lands on the real connection status instead.
+                presentFragment(new XArtAccountsActivity());
 
                 if ("use-proxy".equalsIgnoreCase(third))
                     scrollTo("useProxyRow");

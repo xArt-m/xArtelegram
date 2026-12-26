@@ -89,6 +89,11 @@ public final class HostRegistry {
         return new ArrayList<>(discoveredSockets);
     }
 
+    /** When the last successful discovery happened (0 = never). */
+    public synchronized long discoveredAtMs() {
+        return discoveredAtMs;
+    }
+
     @NonNull
     public synchronized Map<String, String> discoveredStorages() {
         return new HashMap<>(discoveredStorages);
