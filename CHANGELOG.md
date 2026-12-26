@@ -10,7 +10,11 @@
   every authenticated-path crypto operation was broken. Rewritten fully
   regex-free (manual PEM line handling). Other regexes in the auth path
   audited: phone normalization ``[^0-9]`` and server-JSON sanitize
-  ``\s`` patterns are valid and device-proven (sendCode path).
+  ``\s`` patterns were valid, but were still removed — the whole Shad auth
+  path (phone normalization, server-JSON sanitize, PEM parsing) is now
+  regex-free with zero Android ICU pattern dependency. Private-key
+  parsing also accepts PKCS#1 (BEGIN RSA PRIVATE KEY) in addition to
+  PKCS#8, both through the same regex-free PEM/DER handling.
 
 ## 2.1.1 (203)
 - Hotfix after 2.1.0 device test: server now accepts signIn (PEM public-key fix

@@ -40,10 +40,17 @@ public final class ShadAuth {
     private ShadAuth() {
     }
 
-    /** Keep digits only (compat). */
+    /** Keep digits only (compat). Regex-free (zero ICU pattern dependency). */
     @NonNull
     public static String normalizePhone(@NonNull String phone) {
-        return phone.replaceAll("[^0-9]", "");
+        StringBuilder sb = new StringBuilder(phone.length());
+        for (int i = 0; i < phone.length(); i++) {
+            char c = phone.charAt(i);
+            if (c >= '0' && c <= '9') {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /**

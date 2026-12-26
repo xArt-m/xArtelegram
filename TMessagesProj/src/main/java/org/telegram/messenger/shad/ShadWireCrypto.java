@@ -404,6 +404,77 @@ public final class ShadWireCrypto {
             start = nl + 1;
         }
         byte[] der = Base64.decode(sb.toString(), Base64.DEFAULT);
-        return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+        try {
+            return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+        } catch (Exception pkcs8Failure) {
+            // Fallback: PKCS#1 RSAPrivateKey DER ("BEGIN RSA PRIVATE KEY") —
+            // the other standard private-key format used by Shad clients.
+            return parsePkcs1PrivateKey(der);
+        }
+    }
+
+    /** Minimal DER reader for the PKCS#1 RSAPrivateKey sequence. */
+    private static final class DerReader {
+        private final byte[] buf;
+        private int pos;
+
+        DerReader(@NonNull byte[] buf) {
+            this.buf = buf;
+        }
+
+        void expect(int tag) throws Exception {
+            if (pos >= buf.length || (buf[pos++] & 0xFF) != tag) {
+                throw new Exception("DER tag mismatch");
+            }
+        }
+
+        int readLength() throws Exception {
+            if (pos >= buf.length) {
+                throw new Exception("DER truncated");
+            }
+            int first = buf[pos++] & 0xFF;
+            if ((first & 0x80) == 0) {
+                return first;
+            }
+            int numBytes = first & 0x7F;
+            if (numBytes == 0 || numBytes > 4 || pos + numBytes > buf.length) {
+                throw new Exception("DER unsupported length");
+            }
+            int len = 0;
+            for (int i = 0; i < numBytes; i++) {
+                len = (len << 8) | (buf[pos++] & 0xFF);
+            }
+            return len;
+        }
+
+        @NonNull
+        byte[] readBytes(int len) throws Exception {
+            if (len < 0 || pos + len > buf.length) {
+                throw new Exception("DER truncated value");
+            }
+            byte[] out = new byte[len];
+            System.arraycopy(buf, pos, out, 0, len);
+            pos += len;
+            return out;
+        }
+    }
+
+    @NonNull
+    private static PrivateKey parsePkcs1PrivateKey(@NonNull byte[] der) throws Exception {
+        // RSAPrivateKey ::= SEQUENCE { version, n, e, d, p, q, dP, dQ, qInv }
+        DerReader r = new DerReader(der);
+        r.expect(0x30);
+        r.readLength();
+        r.expect(0x02);
+        int versionLen = r.readLength();
+        r.readBytes(versionLen);
+        java.math.BigInteger[] v = new java.math.BigInteger[8];
+        for (int i = 0; i < 8; i++) {
+            r.expect(0x02);
+            int len = r.readLength();
+            v[i] = new java.math.BigInteger(1, r.readBytes(len));
+        }
+        return KeyFactory.getInstance("RSA").generatePrivate(
+                new java.security.spec.RSAPrivateKeySpec(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
     }
 }

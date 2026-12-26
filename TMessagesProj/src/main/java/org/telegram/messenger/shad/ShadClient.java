@@ -509,9 +509,11 @@ public final class ShadClient {
         try {
             String text = new String(plain, StandardCharsets.UTF_8);
             // The server occasionally emits `"time":,` / `"size":,` — the
-            // reference clients regex-fix these before JSON parsing.
-            text = text.replaceAll("\"time\"\\s*:\\s*,", "\"time\":0,");
-            text = text.replaceAll("\"size\"\\s*:\\s*,", "\"size\":0,");
+            // reference clients fix these before JSON parsing. Implemented
+            // without regex (semantics identical; the whole Shad auth path
+            // is now free of any Android ICU pattern dependency).
+            text = fixEmptyNumericField(text, "\"time\"");
+            text = fixEmptyNumericField(text, "\"size\"");
             inner = new JSONObject(text);
         } catch (Exception e) {
             throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "decrypted response is not JSON", null);
@@ -535,6 +537,53 @@ public final class ShadClient {
         }
         String message = status + (!TextUtils.isEmpty(detail) ? ": " + detail : "");
         throw new ShadConfig.ShadException(kindForStatus(status), message, status);
+    }
+
+    /**
+     * Fixes malformed `"key":,` (missing numeric value) to `"key":0,`,
+     * equivalent to the reference regex `"key"\s*:\s*,` -> `"key":0,` but
+     * implemented with plain scanning (no regex, ICU-safe by construction).
+     */
+    @NonNull
+    private static String fixEmptyNumericField(@NonNull String text, @NonNull String quotedKey) {
+        StringBuilder sb = new StringBuilder(text.length() + 8);
+        int i = 0;
+        boolean changed = false;
+        while (i < text.length()) {
+            int idx = text.indexOf(quotedKey, i);
+            if (idx < 0) {
+                sb.append(text, i, text.length());
+                break;
+            }
+            int p = idx + quotedKey.length();
+            int q = p;
+            while (q < text.length() && isJsonSpace(text.charAt(q))) {
+                q++;
+            }
+            boolean fixed = false;
+            int r = q;
+            if (q < text.length() && text.charAt(q) == ':') {
+                r = q + 1;
+                while (r < text.length() && isJsonSpace(text.charAt(r))) {
+                    r++;
+                }
+                fixed = r < text.length() && text.charAt(r) == ',';
+            }
+            if (fixed) {
+                sb.append(text, i, idx);
+                sb.append(quotedKey).append(":0,");
+                i = r + 1;
+                changed = true;
+            } else {
+                sb.append(text, i, p);
+                i = p;
+            }
+        }
+        return changed ? sb.toString() : text;
+    }
+
+    private static boolean isJsonSpace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
     @NonNull
