@@ -13,6 +13,7 @@ import org.telegram.messenger.shadservice.session.KeystoreSessionStore;
 import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.session.SessionStore;
 import org.telegram.messenger.shadservice.sync.AccountRuntime;
+import org.telegram.messenger.shadservice.transport.ShadConnectionStateManager;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
 
 import java.util.ArrayList;
@@ -36,13 +37,15 @@ public final class ShadAccountService {
 
     private final SessionStore store;
     private final ShadTransport transport;
+    private final ShadConnectionStateManager connectionState;
     private final Map<String, AppAccount> accounts = new LinkedHashMap<>();
     private final Map<String, AccountRuntime> runtimes = new LinkedHashMap<>();
 
     private ShadAccountService(@NonNull Context context) {
         ShadDiagnostics.init(context);
         this.store = new KeystoreSessionStore(context);
-        this.transport = new ShadTransport();
+        this.connectionState = new ShadConnectionStateManager();
+        this.transport = new ShadTransport(connectionState);
         restoreAllSync();
     }
 
@@ -91,6 +94,17 @@ public final class ShadAccountService {
     @NonNull
     public ShadTransport transport() {
         return transport;
+    }
+
+    @NonNull
+    public ShadConnectionStateManager connectionStateManager() {
+        return connectionState;
+    }
+
+    /** Existing instance or null (never constructs — safe for hot paths). */
+    @Nullable
+    public static synchronized ShadAccountService peek() {
+        return instance;
     }
 
     @NonNull

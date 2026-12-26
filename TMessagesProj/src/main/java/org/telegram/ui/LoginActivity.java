@@ -1707,7 +1707,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         String msg = err.getMessage() != null ? err.getMessage() : "";
         String all = (st + " " + msg).toUpperCase();
         if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.NETWORK) {
-            return getString("XArtShadNetworkError", R.string.XArtShadNetworkError);
+            // Real cause, never hidden: safe detail only (stage/host/HTTP code/
+            // exception class) — no secrets, no bodies.
+            return getString("XArtShadNetworkError", R.string.XArtShadNetworkError) + "\n(" + msg + ")";
         }
         if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.CODE_EXPIRED
                 || all.contains("CODEISEXPIRED") || all.contains("CODE_EXPIRED")) {
@@ -1726,6 +1728,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             return getString("XArtShadInvalidInput", R.string.XArtShadInvalidInput);
         }
         if (all.contains("FLOOD")) {
+            return getString("FloodWait", R.string.FloodWait);
+        }
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.RATE_LIMIT) {
             return getString("FloodWait", R.string.FloodWait);
         }
         if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.SERVER) {

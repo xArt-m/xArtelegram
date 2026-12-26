@@ -24,9 +24,25 @@ public final class ShadServiceConfig {
      * Built-in API hosts used only if discovery yields nothing.
      * Discovery is primary; these are last-resort fallbacks.
      */
+    /**
+     * Last-resort API hosts, used ONLY when discovery is unreachable.
+     * First six: device-proven legacy DC list. Last three: Esi098 live
+     * getDCs snapshot (2026-11-06). Discovery results always take priority
+     * and rotation happens only within the discovered set.
+     */
     public static final String[] FALLBACK_HOSTS = {
-            "shadmessenger.iranlms.ir"
+            "shadmessenger60.iranlms.ir",
+            "shadmessenger145.iranlms.ir",
+            "shadmessenger40.iranlms.ir",
+            "shadmessenger23.iranlms.ir",
+            "shadmessenger57.iranlms.ir",
+            "shadmessenger2.iranlms.ir",
+            "shadmessenger125.iranlms.ir",
+            "shadmessenger180.iranlms.ir",
+            "shadmessenger152.iranlms.ir"
     };
+
+    public static final String DEFAULT_HOST = FALLBACK_HOSTS[0];
 
     public static final int CONNECT_TIMEOUT_MS = 15000;
     public static final int READ_TIMEOUT_MS = 30000;

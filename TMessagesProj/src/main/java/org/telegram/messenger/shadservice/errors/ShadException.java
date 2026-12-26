@@ -15,6 +15,7 @@ public final class ShadException extends Exception {
         CODE_INVALID,
         CODE_EXPIRED,
         PASSKEY_REQUIRED,
+        RATE_LIMIT,
         SERVER,
         UNKNOWN
     }

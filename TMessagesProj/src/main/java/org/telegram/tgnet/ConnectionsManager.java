@@ -683,6 +683,29 @@ public class ConnectionsManager extends BaseController {
     }
 
     public int getConnectionState() {
+        // xA Sh: when the Shad service is initialized, the reported state is
+        // the REAL Shad API state (discovery + valid RPC responses drive it;
+        // DNS/TCP alone never report Connected). MTProto state is irrelevant
+        // in Shad mode and must never override this.
+        try {
+            org.telegram.messenger.shadservice.service.ShadAccountService svc =
+                    org.telegram.messenger.shadservice.service.ShadAccountService.peek();
+            if (svc != null) {
+                switch (svc.connectionStateManager().state()) {
+                    case CONNECTED:
+                        return ConnectionStateConnected;
+                    case DISCOVERING:
+                    case CONNECTING_API:
+                    case CHECKING:
+                    case RECONNECTING:
+                    case AUTH_REQUIRED:
+                        return ConnectionStateConnecting;
+                    default:
+                        return ConnectionStateWaitingForNetwork;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
         if (connectionState == ConnectionStateConnected && isUpdating) {
             return ConnectionStateUpdating;
         }

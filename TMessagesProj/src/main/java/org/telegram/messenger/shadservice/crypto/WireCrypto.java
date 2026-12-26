@@ -267,8 +267,15 @@ public final class WireCrypto {
         for (int[] ch : chunks) {
             for (int i = ch[0]; i < ch[1]; i++) {
                 int c = authKey[i] & 0xff;
-                int v = ((c - 'a' + 9) % 26 + 26) % 26;
-                sb.append((char) ('a' + v));
+                if (c >= '0' && c <= '9') {
+                    // Bundle-exact digit branch (Esi098 crypto.passphrase, live-verified):
+                    // digits shift +5 mod 10, letters +9 mod 26. Omitting the digit
+                    // branch corrupts the AES key whenever auth contains digits.
+                    sb.append((char) ('0' + (c - '0' + 5) % 10));
+                } else {
+                    int v = ((c - 'a' + 9) % 26 + 26) % 26;
+                    sb.append((char) ('a' + v));
+                }
             }
         }
         return sb.toString();
@@ -293,6 +300,18 @@ public final class WireCrypto {
     @NonNull
     private static SecretKeySpec keySpec(@NonNull String passphrase) {
         return new SecretKeySpec(passphrase.getBytes(StandardCharsets.UTF_8), "AES");
+    }
+
+    /**
+     * Wire form of the RSA public key for {@code public_key} fields:
+     * transformV6(base64(PEM text)) — the web-bundle contract, identical in
+     * Esi098 ({@code obfuscate(b64(pem))}) and the device-proven legacy code.
+     * Sending the raw PEM instead is a known signIn-breaker.
+     */
+    @NonNull
+    public static String publicKeyWire(@NonNull PublicKey key) {
+        String pem = publicKeyPem(key);
+        return transformV6(base64Encode(pem.getBytes(StandardCharsets.UTF_8)));
     }
 
     /** RSA PKCS#1 v1.5 + SHA-256 signature over the encrypted payload. */

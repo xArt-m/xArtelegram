@@ -12,6 +12,7 @@ import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
 
 import java.security.KeyPair;
+import java.security.PrivateKey;
 
 /**
  * Genuine Shad authentication (SPEC §6), rewritten fresh over
@@ -44,6 +45,9 @@ public final class AuthRepository {
         public String tmpSession;
         public String phoneNormalized;
         public String phoneCodeHash;
+        /** RSA pair generated at sendCode time (bundle contract), reused by signIn. */
+        public String privateKeyPem;
+        public String publicKeyWire;
     }
 
     public static final class CodeResult {
@@ -61,9 +65,20 @@ public final class AuthRepository {
         attempt.tmpSession = WireCrypto.generateTmpSession();
         attempt.phoneNormalized = phone;
 
+        KeyPair kp;
+        try {
+            kp = WireCrypto.generateRsaKeyPair2048();
+        } catch (Exception e) {
+            throw new ShadException(ShadException.FailureKind.PROTOCOL,
+                    "key generation failed: " + e.getClass().getSimpleName(), -1, null, e);
+        }
+        attempt.privateKeyPem = privateKeyPem(kp);
+        attempt.publicKeyWire = WireCrypto.publicKeyWire(kp.getPublic());
+
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", phone);
+            input.put("public_key", attempt.publicKeyWire);
             if (passKey != null) {
                 input.put("pass_key", passKey);
             } else {
@@ -115,19 +130,26 @@ public final class AuthRepository {
         if (attempt.phoneCodeHash == null || attempt.phoneCodeHash.isEmpty()) {
             throw ShadException.protocol("missing phone_code_hash for signIn");
         }
-        KeyPair kp;
+        PrivateKey privKey;
+        String privPem = attempt.privateKeyPem;
         try {
-            kp = WireCrypto.generateRsaKeyPair2048();
+            if (privPem == null || privPem.isEmpty()) {
+                KeyPair kp = WireCrypto.generateRsaKeyPair2048();
+                privPem = privateKeyPem(kp);
+                attempt.privateKeyPem = privPem;
+                attempt.publicKeyWire = WireCrypto.publicKeyWire(kp.getPublic());
+            }
+            privKey = WireCrypto.parsePrivateKey(privPem);
         } catch (Exception e) {
             throw new ShadException(ShadException.FailureKind.PROTOCOL,
-                    "key generation failed: " + e.getClass().getSimpleName(), -1, null, e);
+                    "key preparation failed: " + e.getClass().getSimpleName(), -1, null, e);
         }
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", attempt.phoneNormalized);
             input.put("phone_code", code);
             input.put("phone_code_hash", attempt.phoneCodeHash);
-            input.put("public_key", WireCrypto.publicKeyPem(kp.getPublic()));
+            input.put("public_key", attempt.publicKeyWire);
         } catch (Exception e) {
             throw ShadException.protocol("bad signIn input");
         }
@@ -143,12 +165,12 @@ public final class AuthRepository {
         if (authEnc == null || userGuid == null) {
             throw ShadException.protocol("signIn response missing auth/user_guid");
         }
-        byte[] authKey = WireCrypto.decryptAuth(authEnc, kp.getPrivate());
+        byte[] authKey = WireCrypto.decryptAuth(authEnc, privKey);
         if (authKey == null || authKey.length < 32) {
             ShadDiagnostics.log("auth", "signIn result=auth-decrypt-failed");
             throw ShadException.protocol("auth decryption failed");
         }
-        String pem = privateKeyPem(kp);
+        String pem = privPem;
         ShadSession session = new ShadSession(userGuid, phone,
                 ShadServiceConfig.DEFAULT_CLIENT_IDENTITY, pem, authKey);
 
