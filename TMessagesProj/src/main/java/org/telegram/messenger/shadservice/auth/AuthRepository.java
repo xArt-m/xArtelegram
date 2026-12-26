@@ -13,8 +13,11 @@ import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
 
 import java.security.KeyPair;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -142,14 +145,21 @@ public final class AuthRepository {
         JSONObject resp = transport.handshakeRequest("signIn", input, attempt.tmpSession);
         JSONObject data = dataObject(resp);
 
-        String authEnc = deepString(resp, "auth");
+        List<String> authValues = authValues(resp);
         String userGuid = userGuid(data, resp);
-        if (authEnc == null || authEnc.isEmpty() || userGuid == null || userGuid.isEmpty()
+        if (authValues.isEmpty() || userGuid == null || userGuid.isEmpty()
                 || containsWhitespace(userGuid)) {
             throw ShadException.protocol("signIn response missing valid auth/user_guid");
         }
-        byte[] authKey = WireCrypto.decryptAuth(authEnc, attempt.keyPair.getPrivate());
-        if (!WireCrypto.isPlausibleAuth(authKey)) {
+        byte[] authKey = null;
+        for (String authEnc : authValues) {
+            byte[] candidate = WireCrypto.decryptAuth(authEnc, attempt.keyPair.getPrivate());
+            if (WireCrypto.isPlausibleAuth(candidate)) {
+                authKey = candidate;
+                break;
+            }
+        }
+        if (authKey == null) {
             ShadDiagnostics.log("auth", "signIn result=auth-decrypt-failed");
             throw ShadException.protocol("auth decryption failed or returned an invalid token");
         }
@@ -326,6 +336,45 @@ public final class AuthRepository {
             throw ShadException.protocol("invalid code_digits_count in sendCode response");
         }
         return (int) count;
+    }
+
+    /**
+     * Collect string auth candidates in traversal order. Several envelopes can
+     * legitimately carry alternative auth values; try each during RSA
+     * decryption instead of treating different values as conflicting identities.
+     */
+    @NonNull
+    private static List<String> authValues(@Nullable JSONObject resp) throws ShadException {
+        LinkedHashSet<String> values = new LinkedHashSet<>();
+        collectAuthValues(resp, values, 0, new int[]{0});
+        return new ArrayList<>(values);
+    }
+
+    private static void collectAuthValues(@Nullable Object node,
+                                          @NonNull LinkedHashSet<String> values,
+                                          int depth, @NonNull int[] visited) throws ShadException {
+        if (node == null || node == JSONObject.NULL || depth > 6) {
+            return;
+        }
+        if (++visited[0] > 256) {
+            throw ShadException.protocol("server response tree is too large");
+        }
+        if (node instanceof JSONObject) {
+            JSONObject object = (JSONObject) node;
+            Object direct = object.opt("auth");
+            if (direct instanceof String && !((String) direct).isEmpty()) {
+                values.add((String) direct);
+            }
+            Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                collectAuthValues(object.opt(keys.next()), values, depth + 1, visited);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray array = (JSONArray) node;
+            for (int i = 0; i < array.length(); i++) {
+                collectAuthValues(array.opt(i), values, depth + 1, visited);
+            }
+        }
     }
 
     /**

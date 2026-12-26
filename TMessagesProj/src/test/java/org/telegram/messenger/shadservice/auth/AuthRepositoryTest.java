@@ -7,9 +7,15 @@ import static org.junit.Assert.fail;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import org.telegram.messenger.shadservice.crypto.WireCrypto;
 import org.telegram.messenger.shadservice.errors.ShadException;
 import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+
+import javax.crypto.Cipher;
 
 /** Offline authentication input and sendCode response tests. */
 public class AuthRepositoryTest {
@@ -32,7 +38,14 @@ public class AuthRepositoryTest {
 
         @Override
         public JSONObject request(String method, JSONObject input, ShadSession session) {
-            throw new AssertionError("unexpected authenticated request");
+            if (!"registerDevice".equals(method)) {
+                throw new AssertionError("unexpected authenticated request: " + method);
+            }
+            try {
+                return new JSONObject().put("status", "OK").put("status_det", "OK");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
         }
     }
 
@@ -100,5 +113,35 @@ public class AuthRepositoryTest {
         } catch (ShadException expected) {
             assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
         }
+    }
+
+    @Test
+    public void signInTriesNestedAuthCandidates() throws Exception {
+        KeyPair keyPair = WireCrypto.generateRsaKeyPair2048();
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, keyPair.getPublic());
+        String validAuth = WireCrypto.base64Encode(cipher.doFinal(
+                "abcdefghijklmnopqrstuvwxyzabcdef".getBytes(StandardCharsets.US_ASCII)));
+        JSONObject response = new JSONObject()
+                .put("status", "OK")
+                .put("auth", "not-a-valid-token")
+                .put("data", new JSONObject().put("result", new JSONObject()
+                        .put("auth", validAuth)
+                        .put("user", new JSONObject().put("user_guid", "u123"))));
+        FakeTransport fake = new FakeTransport(response);
+
+        AuthRepository.LoginAttempt attempt = new AuthRepository.LoginAttempt();
+        attempt.tmpSession = "abcdefghijklmnopqrstuvwxyzabcdef";
+        attempt.phoneNormalized = "989123456789";
+        attempt.phoneCodeHash = "hash";
+        attempt.codeDigitsCount = 6;
+        attempt.keyPair = keyPair;
+        attempt.publicKey = WireCrypto.publicKeyForWire(keyPair.getPublic());
+        attempt.deviceHash = "web-test";
+
+        ShadSession session = new AuthRepository(fake).signIn(attempt, "123456");
+        assertEquals("u123", session.serverUserGuid);
+        assertTrue(session.deviceRegistered);
+        assertEquals("abcdefghijklmnopqrstuvwxyzabcdef", session.getAuthString());
     }
 }

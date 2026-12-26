@@ -145,5 +145,15 @@ public class ShadTransportTest {
         } catch (ShadException expected) {
             assertEquals(ShadException.FailureKind.INVALID_AUTH, expected.kind);
         }
+
+        JSONObject encryptedError = encrypted(new JSONObject(
+                "{\"data\":{\"status\":\"ERROR\",\"status_det\":\"INVALID_AUTH\"}}"));
+        encryptedError.put("status", "OK");
+        try {
+            ShadTransport.unwrap(encryptedError, passphrase(), "getChats");
+            fail("decrypted data auth error hidden by outer OK");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.INVALID_AUTH, expected.kind);
+        }
     }
 }
