@@ -211,6 +211,8 @@ public final class ShadTransport {
                     continue;
                 }
                 throw e;
+            } catch (Exception e) {
+                throw ShadException.protocol("request build failed: " + e.getClass().getSimpleName());
             }
         }
         if (lastNet != null) {
