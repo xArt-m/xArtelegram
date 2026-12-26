@@ -3,6 +3,7 @@ package org.telegram.messenger.shadservice.auth;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.shadservice.config.ShadServiceConfig;
 import org.telegram.messenger.shadservice.crypto.WireCrypto;
@@ -14,22 +15,15 @@ import org.telegram.messenger.shadservice.transport.ShadTransport;
 import java.security.KeyPair;
 
 /**
- * Genuine Shad authentication (SPEC §6), rewritten fresh over
- * {@link ShadTransport} handshake + authenticated requests.
+ * Shad v6 authentication repository.
  *
- * <p>Flow (device-proven contract, MAXRubika-referenced):</p>
- * <ol>
- *   <li>{@code sendCode} via tmp_session envelope → {@code phone_code_hash},
- *       or a passkey requirement (then re-sendCode with {@code pass_key}).</li>
- *   <li>{@code signIn} with a FRESH RSA-2048 pair per attempt →
- *       encrypted {@code auth} decrypted here (OAEP probes in WireCrypto),
- *       {@code user_guid} + {@code phone} from the server payload.</li>
- *   <li>{@code registerDevice} proof on the new session; INVALID_AUTH there
- *       means the session is dead and login fails honestly.</li>
- * </ol>
+ * <p>The same RSA key pair is kept in the in-memory {@link LoginAttempt} from
+ * sendCode through signIn. The public value sent to the server is
+ * transformV6(base64(PEM text)); the private value is used only to decrypt the
+ * server-returned auth token. No cleartext auth fallback is accepted.</p>
  *
- * <p>All methods block; callers must use a background thread. Nothing here
- * logs secrets: diagnostics carry method/status/field names only.</p>
+ * <p>All methods are blocking and must be called from a background thread.
+ * Diagnostics contain no phone, code, token, key, or response body.</p>
  */
 public final class AuthRepository {
 
@@ -39,16 +33,21 @@ public final class AuthRepository {
         this.transport = transport;
     }
 
-    /** Mutable state of one login attempt (never persisted). */
+    /** Mutable state of one login attempt; never persisted or logged. */
     public static final class LoginAttempt {
         public String tmpSession;
         public String phoneNormalized;
         public String phoneCodeHash;
+        public int codeDigitsCount;
+        public KeyPair keyPair;
+        public String publicKey;
+        public String deviceHash;
     }
 
     public static final class CodeResult {
         public LoginAttempt attempt;
         public boolean needsPasskey;
+        public String passkeyHint = "";
     }
 
     // --------------------------------------------------------------- sendCode
@@ -60,30 +59,40 @@ public final class AuthRepository {
         LoginAttempt attempt = new LoginAttempt();
         attempt.tmpSession = WireCrypto.generateTmpSession();
         attempt.phoneNormalized = phone;
+        attempt.deviceHash = "web-" + WireCrypto.randomHex(8);
+        try {
+            attempt.keyPair = WireCrypto.generateRsaKeyPair2048();
+            attempt.publicKey = WireCrypto.publicKeyForWire(attempt.keyPair.getPublic());
+        } catch (Exception e) {
+            throw new ShadException(ShadException.FailureKind.PROTOCOL,
+                    "RSA key generation failed: " + e.getClass().getSimpleName(),
+                    -1, null, e);
+        }
 
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", phone);
-            if (passKey != null) {
-                input.put("pass_key", passKey);
-            } else {
-                input.put("pass_key", JSONObject.NULL);
-            }
+            // MAXRubika-compatible nullable pass_key; public_key is also sent
+            // so servers that use it during sendCode can associate the same key.
+            input.put("pass_key", passKey != null ? passKey : JSONObject.NULL);
             input.put("send_type", "SMS");
+            input.put("public_key", attempt.publicKey);
         } catch (Exception e) {
             throw ShadException.protocol("bad sendCode input");
         }
         JSONObject resp = transport.handshakeRequest("sendCode", input, attempt.tmpSession);
         JSONObject data = dataObject(resp);
 
-        if (containsStatus(resp, data, "SendPassKey")) {
+        if (containsStatus(resp, data, "SendPassKey") || containsStatus(resp, data, "SendPassword")) {
             CodeResult r = new CodeResult();
             r.attempt = attempt;
             r.needsPasskey = true;
+            r.passkeyHint = firstNonEmpty(optStr(data, "hint_pass_key"), optStr(data, "hint"));
             ShadDiagnostics.log("auth", "sendCode result=passkey-required");
             return r;
         }
-        String hash = data != null ? optStr(data, "phone_code_hash") : null;
+
+        String hash = optStr(data, "phone_code_hash");
         if (hash == null) {
             hash = deepFindString(resp, "phone_code_hash", 0);
         }
@@ -91,6 +100,7 @@ public final class AuthRepository {
             throw ShadException.protocol("phone_code_hash missing in sendCode response");
         }
         attempt.phoneCodeHash = hash;
+        attempt.codeDigitsCount = data != null ? data.optInt("code_digits_count", 0) : 0;
         CodeResult r = new CodeResult();
         r.attempt = attempt;
         r.needsPasskey = false;
@@ -101,9 +111,9 @@ public final class AuthRepository {
     // ----------------------------------------------------------------- signIn
 
     /**
-     * Complete login for an attempt from {@link #requestCode}. On success the
-     * returned session is server-confirmed (signIn OK + registerDevice proof
-     * attempted; INVALID_AUTH during proof is fatal and propagated).
+     * Complete login only after signIn returns a decryptable 32-character auth
+     * token and registerDevice confirms the new session. Any failure is fatal
+     * to this login attempt; it is never converted into a local fake session.
      */
     @NonNull
     public ShadSession signIn(@NonNull LoginAttempt attempt, @NonNull String codeRaw)
@@ -112,22 +122,21 @@ public final class AuthRepository {
         if (code.isEmpty()) {
             throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "empty code");
         }
-        if (attempt.phoneCodeHash == null || attempt.phoneCodeHash.isEmpty()) {
-            throw ShadException.protocol("missing phone_code_hash for signIn");
+        if (attempt.codeDigitsCount > 0 && code.length() != attempt.codeDigitsCount) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid code length");
         }
-        KeyPair kp;
-        try {
-            kp = WireCrypto.generateRsaKeyPair2048();
-        } catch (Exception e) {
-            throw new ShadException(ShadException.FailureKind.PROTOCOL,
-                    "key generation failed: " + e.getClass().getSimpleName(), -1, null, e);
+        if (attempt.phoneCodeHash == null || attempt.phoneCodeHash.isEmpty()
+                || attempt.tmpSession == null || attempt.keyPair == null
+                || attempt.publicKey == null) {
+            throw ShadException.protocol("incomplete login attempt; request a new code");
         }
+
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", attempt.phoneNormalized);
             input.put("phone_code", code);
             input.put("phone_code_hash", attempt.phoneCodeHash);
-            input.put("public_key", WireCrypto.publicKeyPem(kp.getPublic()));
+            input.put("public_key", attempt.publicKey);
         } catch (Exception e) {
             throw ShadException.protocol("bad signIn input");
         }
@@ -140,55 +149,52 @@ public final class AuthRepository {
         if (phone == null) {
             phone = attempt.phoneNormalized;
         }
-        if (authEnc == null || userGuid == null) {
+        if (authEnc == null || userGuid == null || userGuid.isEmpty()) {
             throw ShadException.protocol("signIn response missing auth/user_guid");
         }
-        byte[] authKey = WireCrypto.decryptAuth(authEnc, kp.getPrivate());
-        if (authKey == null || authKey.length < 32) {
+        byte[] authKey = WireCrypto.decryptAuth(authEnc, attempt.keyPair.getPrivate());
+        if (!WireCrypto.isPlausibleAuth(authKey)) {
             ShadDiagnostics.log("auth", "signIn result=auth-decrypt-failed");
-            throw ShadException.protocol("auth decryption failed");
+            throw ShadException.protocol("auth decryption failed or returned an invalid token");
         }
-        String pem = privateKeyPem(kp);
-        ShadSession session = new ShadSession(userGuid, phone,
-                ShadServiceConfig.DEFAULT_CLIENT_IDENTITY, pem, authKey);
 
-        // registerDevice proof: INVALID_AUTH here = dead session (fatal).
-        try {
-            transport.request("registerDevice", deviceInput(), session);
-            ShadDiagnostics.log("auth", "registerDevice result=OK");
-        } catch (ShadException e) {
-            if (e.kind == ShadException.FailureKind.INVALID_AUTH) {
-                ShadDiagnostics.log("auth", "registerDevice result=invalid-auth");
-                throw e;
-            }
-            ShadDiagnostics.log("auth", "registerDevice result=deferred kind=" + e.kind);
-        }
+        String pem = privateKeyPem(attempt.keyPair);
+        ShadSession session = new ShadSession(userGuid, phone,
+                ShadServiceConfig.USER_AGENT, pem, authKey, attempt.deviceHash);
+
+        // registerDevice is mandatory according to the Shad v6 contract. Do
+        // not defer network, protocol, or authentication failures: without a
+        // confirmed registration subsequent RPCs can return NOT_REGISTERED.
+        transport.request("registerDevice", deviceInput(session), session);
+        ShadDiagnostics.log("auth", "registerDevice result=OK");
         ShadDiagnostics.log("auth", "signIn result=OK");
         return session;
     }
 
-    /** Device-proven registerDevice payload shape. */
+    /** Exact registerDevice model used by the verified web protocol flow. */
     @NonNull
-    public static JSONObject deviceInput() {
+    public static JSONObject deviceInput(@NonNull ShadSession session) throws ShadException {
+        if (session.deviceHash == null || session.deviceHash.isEmpty()) {
+            throw ShadException.protocol("stable device hash missing");
+        }
         JSONObject input = new JSONObject();
         try {
-            input.put("app_version", "WB_" + ShadServiceConfig.CLIENT_APP_VERSION);
-            input.put("device_hash", WireCrypto.randomDigits(26));
-            input.put("device_model", "Chrome 153");
-            input.put("is_multi_account", false);
-            input.put("lang_code", ShadServiceConfig.CLIENT_LANG_CODE);
-            input.put("system_version", "Mac/iOS");
-            input.put("token", "");
             input.put("token_type", ShadServiceConfig.CLIENT_PLATFORM);
-        } catch (Exception ignored) {
+            input.put("token", "");
+            input.put("app_version", "WB_" + ShadServiceConfig.CLIENT_APP_VERSION);
+            input.put("lang_code", ShadServiceConfig.CLIENT_LANG_CODE);
+            input.put("system_version", ShadServiceConfig.SYSTEM_VERSION);
+            input.put("device_model", ShadServiceConfig.DEVICE_MODEL);
+            input.put("device_hash", session.deviceHash);
+        } catch (Exception e) {
+            throw ShadException.protocol("bad registerDevice input");
         }
         return input;
     }
 
     // -------------------------------------------------------------- phone utils
-    // Regex-free by design (build lesson: Android ICU pattern hazards).
 
-    /** Map non-Latin decimal digits to ASCII, drop everything else. */
+    /** Map ASCII, Arabic, Persian, and full-width decimal digits to ASCII. */
     @NonNull
     public static String toLatinDigits(@Nullable String s) {
         if (s == null) {
@@ -211,21 +217,21 @@ public final class AuthRepository {
     }
 
     /**
-     * Normalize to wire form: digits only, international prefix "98",
-     * no '+' — the device-proven 2.1.2 contract.
+     * Normalize Iranian local forms without destroying international numbers.
+     * The wire form contains digits only and no leading plus sign.
      */
     @NonNull
     public static String normalizePhone(@NonNull String raw) throws ShadException {
         String d = toLatinDigits(raw);
         if (d.startsWith("00")) {
             d = d.substring(2);
-        } else if (d.startsWith("0") && d.length() > 1) {
-            d = "98" + d.substring(1);
         }
-        if (!d.startsWith("98")) {
+        if (d.length() == 11 && d.startsWith("0") && d.charAt(1) == '9') {
+            d = "98" + d.substring(1);
+        } else if (d.length() == 10 && d.startsWith("9")) {
             d = "98" + d;
         }
-        if (d.length() < 11 || d.length() > 15) {
+        if (d.length() < 10 || d.length() > 15) {
             throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid phone number");
         }
         return d;
@@ -242,7 +248,7 @@ public final class AuthRepository {
             sb.append(b64, i, Math.min(b64.length(), i + 64));
             sb.append('\n');
         }
-        sb.append("-----END PRIVATE KEY-----");
+        sb.append("-----END PRIVATE KEY-----\n");
         return sb.toString();
     }
 
@@ -264,9 +270,14 @@ public final class AuthRepository {
         return null;
     }
 
+    @NonNull
+    private static String firstNonEmpty(@Nullable String a, @Nullable String b) {
+        return a != null && !a.isEmpty() ? a : (b != null ? b : "");
+    }
+
     private static boolean containsStatus(@NonNull JSONObject resp, @Nullable JSONObject data,
                                           @NonNull String needle) {
-        String[] keys = {"status", "status_det", "send_type", "type"};
+        String[] keys = {"status", "status_det", "app_status", "send_type", "type"};
         for (String k : keys) {
             String v = optStr(resp, k);
             if (v != null && v.contains(needle)) {
@@ -282,7 +293,7 @@ public final class AuthRepository {
         return false;
     }
 
-    /** Depth-limited field search (field names only; values never logged). */
+    /** Depth-limited field search; values are never included in diagnostics. */
     @Nullable
     static String deepFindString(@Nullable JSONObject o, @NonNull String key, int depth) {
         if (o == null || depth > 6) {
@@ -300,8 +311,8 @@ public final class AuthRepository {
                 if (r != null) {
                     return r;
                 }
-            } else if (v instanceof org.json.JSONArray) {
-                org.json.JSONArray arr = (org.json.JSONArray) v;
+            } else if (v instanceof JSONArray) {
+                JSONArray arr = (JSONArray) v;
                 for (int i = 0; i < arr.length(); i++) {
                     Object el = arr.opt(i);
                     if (el instanceof JSONObject) {

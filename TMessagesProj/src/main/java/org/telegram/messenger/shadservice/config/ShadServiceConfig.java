@@ -25,8 +25,19 @@ public final class ShadServiceConfig {
      * Discovery is primary; these are last-resort fallbacks.
      */
     public static final String[] FALLBACK_HOSTS = {
-            "shadmessenger.iranlms.ir"
+            "shadmessenger125.iranlms.ir",
+            "shadmessenger180.iranlms.ir",
+            "shadmessenger152.iranlms.ir"
     };
+
+    /** RSA size used by the maintained Shad client implementation. */
+    public static final int RSA_KEY_SIZE_BITS = 2048;
+
+    /** Web-compatible registerDevice profile from the verified protocol reference. */
+    public static final String DEVICE_MODEL = "Chrome";
+    public static final String SYSTEM_VERSION = "Linux";
+    public static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
     public static final int CONNECT_TIMEOUT_MS = 15000;
     public static final int READ_TIMEOUT_MS = 30000;

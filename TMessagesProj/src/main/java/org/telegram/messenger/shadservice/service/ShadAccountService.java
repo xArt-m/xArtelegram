@@ -121,15 +121,45 @@ public final class ShadAccountService {
     /** Persist a freshly authenticated session and start its runtime. */
     @NonNull
     public AppAccount addAccount(@NonNull ShadSession session) throws ShadException {
-        AppAccount acc = new AppAccount(session.phoneNumber);
-        acc.serverUserGuid = session.serverUserGuid;
-        store.save(acc.localId, session);
+        if (session.serverUserGuid == null || session.serverUserGuid.isEmpty()) {
+            throw ShadException.protocol("server user guid missing");
+        }
+        // The server user guid is the stable account key. Re-login for the same
+        // user replaces only that account instead of creating a duplicate with
+        // a random UUID; other accounts and their runtimes remain untouched.
+        final String accountId = session.serverUserGuid;
+        final long createdAt;
         synchronized (accounts) {
-            accounts.put(acc.localId, acc);
-            runtimes.put(acc.localId, new AccountRuntime(acc.localId, session));
+            AppAccount old = accounts.get(accountId);
+            createdAt = old != null ? old.createdAtMs : System.currentTimeMillis();
+        }
+        AppAccount acc = new AppAccount(accountId, session.phoneNumber,
+                session.serverUserGuid, createdAt);
+        // Persist first. If AndroidKeyStore or SharedPreferences fails, the
+        // in-memory registry is not changed and no false account is exposed.
+        store.save(accountId, session);
+        AccountRuntime previous;
+        AccountRuntime current = new AccountRuntime(accountId, session);
+        synchronized (accounts) {
+            previous = runtimes.put(accountId, current);
+            accounts.put(accountId, acc);
+        }
+        if (previous != null && previous != current) {
+            previous.close();
         }
         ShadDiagnostics.log("account-service", "account added total=" + accounts.size());
         return acc;
+    }
+
+    @Nullable
+    public ShadSession sessionFor(@NonNull String accountId) {
+        AccountRuntime runtime = runtimeFor(accountId);
+        return runtime != null ? runtime.session : null;
+    }
+
+    /** This branch is a Shad-only application; Telegram MTProto is never a fallback. */
+    public static boolean isShadBackendEnabled() {
+        return true;
     }
 
     /** Remove one account (stored session + runtime); others untouched. */

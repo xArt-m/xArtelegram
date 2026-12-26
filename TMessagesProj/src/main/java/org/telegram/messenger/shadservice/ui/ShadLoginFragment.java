@@ -77,7 +77,7 @@ public class ShadLoginFragment extends BaseFragment {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView title = new TextView(context);
-        title.setText("xA Sh");
+        title.setText("X.Art Shad");
         title.setTextColor(Color.WHITE);
         title.setTextSize(28);
         root.addView(title);
@@ -169,7 +169,9 @@ public class ShadLoginFragment extends BaseFragment {
                                     stage = Stage.PASSWORD;
                                     passwordInput.setVisibility(View.VISIBLE);
                                     actionButton.setText("Continue with password");
-                                    setStatus("This account has a passkey. Enter it to receive a code.");
+                                    setStatus(r.passkeyHint != null && !r.passkeyHint.isEmpty()
+                                            ? "Passkey required. Hint: " + r.passkeyHint
+                                            : "This account has a passkey. Enter it to receive a code.");
                                 } else {
                                     stage = Stage.CODE;
                                     codeInput.setVisibility(View.VISIBLE);

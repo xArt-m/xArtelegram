@@ -20,6 +20,8 @@ public final class ShadSession {
     public final String phoneNumber;
     public final String userAgent;
     public final String privateKeyPem;
+    /** Stable device identifier returned by registerDevice; never regenerated per request. */
+    public final String deviceHash;
 
     private final byte[] authKey;
     private volatile PrivateKey parsedPrivateKey;
@@ -27,11 +29,30 @@ public final class ShadSession {
     public ShadSession(@NonNull String serverUserGuid, @Nullable String phoneNumber,
                        @NonNull String userAgent, @NonNull String privateKeyPem,
                        @NonNull byte[] authKey) {
+        this(serverUserGuid, phoneNumber, userAgent, privateKeyPem, authKey, "");
+    }
+
+    public ShadSession(@NonNull String serverUserGuid, @Nullable String phoneNumber,
+                       @NonNull String userAgent, @NonNull String privateKeyPem,
+                       @NonNull byte[] authKey, @NonNull String deviceHash) {
+        if (serverUserGuid.isEmpty() || privateKeyPem.isEmpty()) {
+            throw new IllegalArgumentException("server guid and private key are required");
+        }
+        if (authKey.length != 32) {
+            throw new IllegalArgumentException("Shad auth token must contain exactly 32 bytes");
+        }
         this.serverUserGuid = serverUserGuid;
         this.phoneNumber = phoneNumber;
         this.userAgent = userAgent;
         this.privateKeyPem = privateKeyPem;
+        this.deviceHash = deviceHash;
         this.authKey = authKey.clone();
+    }
+
+    /** Auth token in its wire string form; callers must not log it. */
+    @NonNull
+    public String getAuthString() {
+        return new String(authKey, java.nio.charset.StandardCharsets.ISO_8859_1);
     }
 
     /** Defensive copy of the decrypted auth key bytes. */

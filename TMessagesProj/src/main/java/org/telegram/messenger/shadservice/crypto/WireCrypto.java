@@ -73,8 +73,19 @@ public final class WireCrypto {
             sb.append(b64, i, Math.min(b64.length(), i + 64));
             sb.append('\n');
         }
-        sb.append("-----END PUBLIC KEY-----");
+        // The reference clients base64-encode the PEM text, including its
+        // terminating newline. Keep that exact representation on the wire.
+        sb.append("-----END PUBLIC KEY-----\n");
         return sb.toString();
+    }
+
+    /**
+     * The value expected by Shad v6 signIn: transformV6(base64(PEM text)),
+     * not base64(DER) and not a raw PEM document.
+     */
+    @NonNull
+    public static String publicKeyForWire(@NonNull PublicKey key) {
+        return transformV6(base64Encode(publicKeyPem(key).getBytes(StandardCharsets.US_ASCII)));
     }
 
     /**
@@ -209,12 +220,9 @@ public final class WireCrypto {
                 }
             }
         }
-        // Cleartext fallback: the value itself already IS printable auth material.
-        byte[] raw = authValue.getBytes(StandardCharsets.ISO_8859_1);
-        if (isPlausibleAuth(raw)) {
-            recordAttempt("cleartext", true);
-            return raw;
-        }
+        // Never accept an unencrypted/cleartext auth value as a successful
+        // login. The server contract requires RSA-OAEP decryption; accepting
+        // printable input here would turn a protocol error into a fake session.
         recordAttempt("cleartext", false);
         return null;
     }
@@ -236,39 +244,52 @@ public final class WireCrypto {
         ShadDiagnostics.log("auth-decrypt", "attempt=" + name + " result=" + (ok ? "ok" : "fail"));
     }
 
-    /** Acceptance shape: at least 32 bytes and at least 32 printable ASCII. */
+    /**
+     * Acceptance shape from the v6 contract: exactly 32 printable, non-space
+     * ASCII characters. A shorter/longer value is a protocol error, not a
+     * session that may be used for subsequent requests.
+     */
     public static boolean isPlausibleAuth(@Nullable byte[] data) {
-        if (data == null || data.length < 32) {
+        if (data == null || data.length != 32) {
             return false;
         }
-        int printable = 0;
         for (byte b : data) {
             int v = b & 0xff;
-            if (v >= 32 && v <= 126) {
-                printable++;
+            if (v <= 32 || v > 126) {
+                return false;
             }
         }
-        return printable >= 32;
+        return true;
     }
 
     // --------------------------------------------------------------- passphrase
 
     /**
-     * v6 passphrase derivation: chunks [16:24][0:8][24:32][8:16] of the auth
-     * key, each byte mapped ((c-'a'+9) mod 26)+'a'. Requires >= 32 bytes.
+     * v6 passphrase derivation: chunks [16:24][0:8][24:32][8:16], digits
+     * rotated by +5 and letters by +9. This is the per-character-class form
+     * used by the current Shad web reference; lowercase-only tokens produce
+     * the same result as the older letter-only implementation.
      */
     @NonNull
     public static String derivePassphrase(@NonNull byte[] authKey) {
         if (authKey.length < 32) {
             throw new IllegalArgumentException("auth key too short");
         }
+        String secret = authBytesToString(authKey);
         int[][] chunks = {{16, 24}, {0, 8}, {24, 32}, {8, 16}};
         StringBuilder sb = new StringBuilder(32);
         for (int[] ch : chunks) {
             for (int i = ch[0]; i < ch[1]; i++) {
-                int c = authKey[i] & 0xff;
-                int v = ((c - 'a' + 9) % 26 + 26) % 26;
-                sb.append((char) ('a' + v));
+                char c = secret.charAt(i);
+                if (c >= '0' && c <= '9') {
+                    sb.append((char) ('0' + ((c - '0' + 5) % 10)));
+                } else if (c >= 'a' && c <= 'z') {
+                    sb.append((char) ('a' + ((c - 'a' + 9) % 26)));
+                } else if (c >= 'A' && c <= 'Z') {
+                    sb.append((char) ('A' + ((c - 'A' + 9) % 26)));
+                } else {
+                    throw new IllegalArgumentException("auth key contains a non-alphanumeric character");
+                }
             }
         }
         return sb.toString();
@@ -344,7 +365,7 @@ public final class WireCrypto {
         return new String(authKey, StandardCharsets.ISO_8859_1);
     }
 
-    /** 26 random decimal digits (registerDevice device_hash shape). */
+    /** 26 random decimal digits, retained for compatibility with older sessions. */
     @NonNull
     public static String randomDigits(int length) {
         SecureRandom rnd = new SecureRandom();
@@ -353,6 +374,22 @@ public final class WireCrypto {
             sb.append((char) ('0' + rnd.nextInt(10)));
         }
         return sb.toString();
+    }
+
+    /** Random hexadecimal device identifier used by the web registerDevice flow. */
+    @NonNull
+    public static String randomHex(int bytes) {
+        if (bytes <= 0) {
+            throw new IllegalArgumentException("bytes must be positive");
+        }
+        byte[] value = new byte[bytes];
+        new SecureRandom().nextBytes(value);
+        StringBuilder out = new StringBuilder(bytes * 2);
+        for (byte b : value) {
+            out.append(Character.forDigit((b >> 4) & 0xf, 16));
+            out.append(Character.forDigit(b & 0xf, 16));
+        }
+        return out.toString();
     }
 
     // ------------------------------------------------------------------ codecs
@@ -368,16 +405,23 @@ public final class WireCrypto {
         if (s == null) {
             return null;
         }
-        StringBuilder clean = new StringBuilder(s.length());
+        StringBuilder clean = new StringBuilder(s.length() + 4);
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            if (c == '-') {
+                clean.append('+');
+            } else if (c == '_') {
+                clean.append('/');
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
                     || c == '+' || c == '/' || c == '=') {
                 clean.append(c);
             }
         }
         if (clean.length() == 0) {
             return null;
+        }
+        while ((clean.length() & 3) != 0) {
+            clean.append('=');
         }
         try {
             return Base64.decode(clean.toString(), Base64.DEFAULT);
@@ -391,21 +435,14 @@ public final class WireCrypto {
         if (s == null) {
             return null;
         }
-        StringBuilder clean = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-                clean.append(c);
-            }
-        }
-        int n = clean.length();
+        int n = s.length();
         if (n < 2 || (n & 1) != 0) {
             return null;
         }
         byte[] out = new byte[n / 2];
         for (int i = 0; i < out.length; i++) {
-            int hi = hexVal(clean.charAt(i * 2));
-            int lo = hexVal(clean.charAt(i * 2 + 1));
+            int hi = hexVal(s.charAt(i * 2));
+            int lo = hexVal(s.charAt(i * 2 + 1));
             if (hi < 0 || lo < 0) {
                 return null;
             }

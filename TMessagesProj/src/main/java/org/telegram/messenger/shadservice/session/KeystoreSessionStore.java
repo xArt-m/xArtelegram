@@ -53,6 +53,7 @@ public final class KeystoreSessionStore implements SessionStore {
             o.put("guid", session.serverUserGuid);
             o.put("phone", session.phoneNumber != null ? session.phoneNumber : "");
             o.put("ua", session.userAgent);
+            o.put("device_hash", session.deviceHash);
             o.put("pem", session.privateKeyPem);
             o.put("auth", Base64.encodeToString(session.getAuthKey(), Base64.NO_WRAP));
             byte[] plain = o.toString().getBytes(StandardCharsets.UTF_8);
@@ -61,7 +62,11 @@ public final class KeystoreSessionStore implements SessionStore {
             byte[] ct = cipher.doFinal(plain);
             String stored = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
                     + "." + Base64.encodeToString(ct, Base64.NO_WRAP);
-            prefs.edit().putString(KEY_PREFIX + accountId, stored).apply();
+            // A session is not considered added until the encrypted record is
+            // synchronously durable. apply() could lose it on immediate process death.
+            if (!prefs.edit().putString(KEY_PREFIX + accountId, stored).commit()) {
+                throw new IllegalStateException("could not persist encrypted session");
+            }
             ShadDiagnostics.log("session-store", "saved accountPresent=true");
         } catch (Exception e) {
             ShadDiagnostics.logError("session-store-save", e);
@@ -91,13 +96,14 @@ public final class KeystoreSessionStore implements SessionStore {
             String guid = o.optString("guid", "");
             String phone = o.optString("phone", "");
             String ua = o.optString("ua", "");
+            String deviceHash = o.optString("device_hash", "");
             String pem = o.optString("pem", "");
             byte[] authKey = Base64.decode(o.optString("auth", ""), Base64.DEFAULT);
-            if (guid.isEmpty() || pem.isEmpty() || authKey == null || authKey.length < 32) {
+            if (guid.isEmpty() || pem.isEmpty() || authKey == null || authKey.length != 32) {
                 ShadDiagnostics.log("session-store", "load rejected malformed");
                 return null;
             }
-            return new ShadSession(guid, phone.isEmpty() ? null : phone, ua, pem, authKey);
+            return new ShadSession(guid, phone.isEmpty() ? null : phone, ua, pem, authKey, deviceHash);
         } catch (Exception e) {
             ShadDiagnostics.logError("session-store-load", e);
             return null;
@@ -106,7 +112,7 @@ public final class KeystoreSessionStore implements SessionStore {
 
     @Override
     public void delete(@NonNull String accountId) {
-        prefs.edit().remove(KEY_PREFIX + accountId).apply();
+        prefs.edit().remove(KEY_PREFIX + accountId).commit();
     }
 
     @NonNull
