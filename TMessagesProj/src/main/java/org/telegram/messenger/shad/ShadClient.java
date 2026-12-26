@@ -311,17 +311,24 @@ public final class ShadClient {
     }
 
     @NonNull
+    /**
+     * xA Sh (2026-12-26): candidates now come from the shared {@link HostRegistry}
+     * in this order — the session's last-good host, the pinned host, real
+     * discovery results, then the static list as LAST RESORT. Previously the
+     * known-good host was third and every request restarted from the first
+     * candidate, so one unreachable host cost a full timeout on every call and
+     * the client "rotated" endlessly (the reported "Cannot reach Shad servers").
+     */
     private static List<String> candidateHosts(@NonNull ShadSession session) {
-        Set<String> hosts = new LinkedHashSet<>();
-        hosts.addAll(discoveredHosts());
-        hosts.add(ShadConfig.getHost());
-        if (!TextUtils.isEmpty(session.messengerHost)) {
-            hosts.add(session.messengerHost);
+        org.telegram.messenger.shadservice.transport.HostRegistry registry =
+                org.telegram.messenger.shadservice.transport.HostRegistry.get();
+        if (registry.needsDiscovery(org.telegram.messenger.shadservice.config.ShadServiceConfig.DISCOVERY_CACHE_MS)) {
+            try {
+                new org.telegram.messenger.shadservice.transport.ShadTransport().ensureDiscovery();
+            } catch (Throwable ignore) {
+            }
         }
-        for (String h : ShadConfig.DEFAULT_HOSTS) {
-            hosts.add(h);
-        }
-        return new ArrayList<>(hosts);
+        return registry.orderedHosts(session.messengerHost, ShadConfig.DEFAULT_HOSTS);
     }
 
     @NonNull
@@ -342,6 +349,8 @@ public final class ShadClient {
                     if (!host.equals(session.messengerHost)) {
                         session.messengerHost = host;
                     }
+                    // Sticky host: stop rotating once a host actually answered.
+                    org.telegram.messenger.shadservice.transport.HostRegistry.get().pin(host);
                     return unwrap(r.json, session, method);
                 }
                 if (isRetryable(r.code)) {
@@ -352,6 +361,9 @@ public final class ShadClient {
                 throw new ShadConfig.ShadException(kindForHttp(r.code),
                         "HTTP " + r.code + ": " + truncate(r.text), String.valueOf(r.code));
             } catch (IOException e) {
+                // Classified transport failure: put this host in cooldown so the
+                // next request does not pay its timeout again.
+                org.telegram.messenger.shadservice.transport.HostRegistry.get().markFailed(host);
                 last = new ShadConfig.ShadException(ShadConfig.FailureKind.NETWORK,
                         "transport error via " + host + ": " + e.getMessage(), null);
             }

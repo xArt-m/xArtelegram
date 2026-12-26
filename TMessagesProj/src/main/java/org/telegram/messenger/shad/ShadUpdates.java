@@ -230,20 +230,29 @@ public final class ShadUpdates {
                 account.lastSyncTime = System.currentTimeMillis();
                 dispatchStatus(ShadAccount.Status.CONNECTED, null);
             } catch (ShadConfig.ShadException e) {
-                account.status = ShadAccount.Status.ERROR;
                 account.lastError = e.kind.name() + ": " + e.getMessage();
-                dispatchStatus(ShadAccount.Status.ERROR, e.getMessage());
                 if (e.isAuthExpired()) {
-                    // Dead session: stop instead of hammering. UI must re-login this account.
+                    // Only a real auth failure is terminal: the UI must re-login
+                    // THIS account and the other accounts keep running.
+                    account.status = ShadAccount.Status.ERROR;
+                    dispatchStatus(ShadAccount.Status.ERROR, e.getMessage());
                     stopped = true;
                     loops.remove(account.getId());
                     return;
                 }
+                // Transient (network/server) failure: the session is still valid,
+                // so this is a RECONNECT, not an error state. Flapping the account
+                // to ERROR used to make the UI show a dead connection and could
+                // trigger needless re-login prompts.
+                account.status = ShadAccount.Status.CONNECTING;
+                dispatchStatus(ShadAccount.Status.CONNECTING, e.getMessage());
                 interval = Math.min(interval * 2, MAX_INTERVAL_MS);
             } catch (Exception e) {
-                account.status = ShadAccount.Status.ERROR;
+                // Same reasoning: a malformed/partial response is a temporary
+                // condition for this poll round, never proof of a dead session.
                 account.lastError = e.getMessage();
-                dispatchStatus(ShadAccount.Status.ERROR, e.getMessage());
+                account.status = ShadAccount.Status.CONNECTING;
+                dispatchStatus(ShadAccount.Status.CONNECTING, e.getMessage());
                 interval = Math.min(interval * 2, MAX_INTERVAL_MS);
             } finally {
                 if (!stopped && loops.containsKey(account.getId())) {

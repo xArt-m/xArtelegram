@@ -682,10 +682,50 @@ public class ConnectionsManager extends BaseController {
     }
 
     public int getConnectionState() {
+        // xA Sh (2026-12-26): the status indicator must describe the REAL Shad
+        // connection. MTProto is blocked in this build, so the stock value would
+        // sit at "Connecting" forever while Shad actually works — the reported
+        // "stuck on Connecting" bug. When at least one Shad account exists, the
+        // Shad state wins; otherwise the stock value is kept (login screen).
+        int shadState = shadAccountConnectionState();
+        if (shadState != 0) {
+            if (shadState == ConnectionStateConnected && isUpdating) {
+                return ConnectionStateUpdating;
+            }
+            return shadState;
+        }
         if (connectionState == ConnectionStateConnected && isUpdating) {
             return ConnectionStateUpdating;
         }
         return connectionState;
+    }
+
+    /**
+     * @return ConnectionStateConnected when any Shad account has a confirmed live
+     *         API session, ConnectionStateConnecting when an account exists but is
+     *         reconnecting, or 0 when this app has no Shad account yet.
+     */
+    private int shadAccountConnectionState() {
+        try {
+            org.telegram.messenger.shad.ShadAccountManager manager =
+                    org.telegram.messenger.shad.ShadAccountManager
+                            .getInstance(org.telegram.messenger.ApplicationLoader.applicationContext);
+            if (manager == null || manager.isEmpty()) {
+                return 0;
+            }
+            java.util.List<org.telegram.messenger.shad.ShadAccount> accounts = manager.getAll();
+            if (accounts == null || accounts.isEmpty()) {
+                return 0;
+            }
+            for (org.telegram.messenger.shad.ShadAccount account : accounts) {
+                if (account.status == org.telegram.messenger.shad.ShadAccount.Status.CONNECTED) {
+                    return ConnectionStateConnected;
+                }
+            }
+            return ConnectionStateConnecting;
+        } catch (Throwable ignore) {
+            return 0;
+        }
     }
 
     public void setUserId(long id) {

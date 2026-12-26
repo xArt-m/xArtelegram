@@ -8,8 +8,17 @@ package org.telegram.messenger.shadservice.config;
  */
 public final class ShadServiceConfig {
 
-    /** DC discovery endpoint (GET). Primary source of API hosts. */
+    /**
+     * DC discovery endpoint. Called with POST + the PLAIN IranLMS envelope
+     * {"api_version":"4","method":"getDCs","data":{},"client":{...}} exactly as
+     * documented in the public API reference. A plain GET returns nothing useful
+     * and was the reason discovery always came back empty (endless rotation).
+     */
     public static final String DC_DISCOVERY_URL = "https://shgetdcmess.iranlms.ir/";
+
+    /** Discovery is a separate, unencrypted call with its own api_version. */
+    public static final String DISCOVERY_API_VERSION = "4";
+    public static final String DISCOVERY_METHOD = "getDCs";
 
     /** Outer wire protocol version. */
     public static final String API_VERSION = "6";
@@ -25,7 +34,9 @@ public final class ShadServiceConfig {
      * Discovery is primary; these are last-resort fallbacks.
      */
     public static final String[] FALLBACK_HOSTS = {
-            "shadmessenger.iranlms.ir"
+            "shadmessenger125.iranlms.ir",
+            "shadmessenger180.iranlms.ir",
+            "shadmessenger152.iranlms.ir"
     };
 
     public static final int CONNECT_TIMEOUT_MS = 15000;

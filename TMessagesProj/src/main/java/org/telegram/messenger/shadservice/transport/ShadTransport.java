@@ -20,9 +20,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Stateless Shad v6 transport.
@@ -55,53 +55,101 @@ public final class ShadTransport {
         return client;
     }
 
-    private volatile List<String> discoveredHosts;
-    private volatile long discoveredAtMs;
-
     // ------------------------------------------------------------- discovery
 
-    @NonNull
-    public synchronized List<String> candidateHosts() {
-        long now = System.currentTimeMillis();
-        List<String> hosts = discoveredHosts;
-        if (hosts == null || hosts.isEmpty() || now - discoveredAtMs > ShadServiceConfig.DISCOVERY_CACHE_MS) {
-            hosts = discoverHosts();
-            discoveredHosts = hosts;
-            discoveredAtMs = now;
+    /**
+     * Trigger discovery only when the cached host list is missing or stale.
+     * Safe (and cheap) to call before every request: no network happens while
+     * the cached list is fresh, so the client stops re-discovering constantly.
+     */
+    public void ensureDiscovery() {
+        HostRegistry registry = HostRegistry.get();
+        if (registry.needsDiscovery(ShadServiceConfig.DISCOVERY_CACHE_MS)) {
+            discoverHosts();
         }
-        Set<String> all = new LinkedHashSet<>();
-        all.addAll(hosts);
-        for (String h : ShadServiceConfig.FALLBACK_HOSTS) {
-            all.add(h);
-        }
-        return new ArrayList<>(all);
     }
 
+    /**
+     * Ordered candidates: pinned/last-good host first, then real discovery
+     * results, then the static last-resort list. Hosts in cooldown go last.
+     */
+    @NonNull
+    public synchronized List<String> candidateHosts() {
+        ensureDiscovery();
+        return HostRegistry.get().orderedHosts(null, ShadServiceConfig.FALLBACK_HOSTS);
+    }
+
+    /**
+     * Real getDCs discovery: POST + plain envelope (api_version "4"). Parses the
+     * documented keys (default_api_urls / default_sockets / storages) and stores
+     * the result in {@link HostRegistry}, which is the single source of truth for
+     * every request in both stacks (login + runtime).
+     */
     @NonNull
     private List<String> discoverHosts() {
         List<String> out = new ArrayList<>();
         HttpURLConnection conn = null;
         try {
+            JSONObject request = new JSONObject();
+            request.put("api_version", ShadServiceConfig.DISCOVERY_API_VERSION);
+            request.put("method", ShadServiceConfig.DISCOVERY_METHOD);
+            request.put("data", new JSONObject());
+            request.put("client", clientMeta());
+            byte[] body = request.toString().getBytes(StandardCharsets.UTF_8);
+
             conn = (HttpURLConnection) new URL(ShadServiceConfig.DC_DISCOVERY_URL)
                     .openConnection(Proxy.NO_PROXY);
-            conn.setRequestMethod("GET");
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
             conn.setConnectTimeout(ShadServiceConfig.CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(ShadServiceConfig.READ_TIMEOUT_MS);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+            OutputStream os = conn.getOutputStream();
+            try {
+                os.write(body);
+                os.flush();
+            } finally {
+                os.close();
+            }
             int code = conn.getResponseCode();
             ShadDiagnostics.log("dc-discovery", "http=" + code);
             if (code != 200) {
                 return out;
             }
-            String body = readBody(conn.getInputStream());
-            JSONObject root = new JSONObject(body);
+            String text = readBody(conn.getInputStream());
+            JSONObject root = new JSONObject(text);
             JSONObject data = root.optJSONObject("data");
             JSONObject src = data != null ? data : root;
-            addHost(out, src.opt("API"));
-            addHost(out, src.opt("api"));
-            addHost(out, src.opt("default_api"));
+
+            addHosts(out, src.optJSONArray("default_api_urls"));
             addHosts(out, src.optJSONArray("default_apis"));
             addHosts(out, src.optJSONArray("APIs"));
-            ShadDiagnostics.log("dc-discovery", "hosts=" + out.size());
+            addHost(out, src.opt("default_api"));
+            addHost(out, src.opt("api"));
+            addHost(out, src.opt("API"));
+
+            // Sockets and storages are captured for later phases (live updates,
+            // media transfer). They never influence API host selection.
+            List<String> sockets = new ArrayList<>();
+            addRaw(sockets, src.optJSONArray("default_sockets"));
+            addRaw(sockets, src.optJSONArray("default_websockets"));
+            Map<String, String> storages = new HashMap<>();
+            JSONObject storageObj = src.optJSONObject("storages");
+            if (storageObj != null) {
+                java.util.Iterator<String> keys = storageObj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String v = storageObj.optString(k, "");
+                    if (v != null && !v.isEmpty()) {
+                        storages.put(k, v);
+                    }
+                }
+            }
+
+            HostRegistry.get().setDiscovery(out, sockets, storages);
+            ShadDiagnostics.log("dc-discovery", "hosts=" + out.size()
+                    + " sockets=" + sockets.size() + " storages=" + storages.size());
         } catch (Exception e) {
             ShadDiagnostics.logError("dc-discovery", e);
         } finally {
@@ -110,6 +158,18 @@ public final class ShadTransport {
             }
         }
         return out;
+    }
+
+    private static void addRaw(List<String> out, JSONArray arr) {
+        if (arr == null) {
+            return;
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "");
+            if (v != null && !v.isEmpty() && !out.contains(v)) {
+                out.add(v);
+            }
+        }
     }
 
     private static void addHost(List<String> out, Object v) {
@@ -203,10 +263,13 @@ public final class ShadTransport {
                 JSONObject respOuter = postJson(host, outer);
                 JSONObject respInner = unwrap(respOuter, passphrase, method);
                 ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=ok");
+                // Sticky host: the next request goes here first (rotation stops).
+                HostRegistry.get().pin(host);
                 return respInner;
             } catch (ShadException e) {
                 if (e.kind == ShadException.FailureKind.NETWORK) {
                     lastNet = e;
+                    HostRegistry.get().markFailed(host);
                     ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=network-fail");
                     continue;
                 }
@@ -257,10 +320,12 @@ public final class ShadTransport {
                 JSONObject respOuter = postJson(host, outer);
                 JSONObject respInner = unwrap(respOuter, passphrase, method);
                 ShadDiagnostics.log("handshake", "method=" + method + " host=" + host + " result=ok");
+                HostRegistry.get().pin(host);
                 return respInner;
             } catch (ShadException e) {
                 if (e.kind == ShadException.FailureKind.NETWORK) {
                     lastNet = e;
+                    HostRegistry.get().markFailed(host);
                     continue;
                 }
                 throw e;
