@@ -375,10 +375,35 @@ public final class ShadWireCrypto {
 
     @NonNull
     private static PrivateKey parsePrivateKey(@NonNull String pem) throws Exception {
-        String clean = pem.replaceAll("-----BEGIN[^-----]*-----", "")
-                .replaceAll("-----END[^-----]*-----", "")
-                .replaceAll("\\s", "");
-        byte[] der = Base64.decode(clean, Base64.DEFAULT);
+        // Regex-free PEM body extraction. The previous regexes
+        // ("-----BEGIN[^-----]*-----", "-----END[^-----]*-----", "\\s")
+        // throw PatternSyntaxException under Android's ICU regex engine
+        // (device-confirmed, 2.1.1: dialog showed
+        // "auth decryption failed; privParse=PatternSyntaxException").
+        // Because this parser is shared by OAEP auth decryption AND RSA
+        // request signing, that single bug silently broke every
+        // authenticated-path crypto operation. Manual line handling here
+        // cannot throw pattern errors: skip ----- header/footer lines,
+        // concatenate the remaining base64 body without whitespace.
+        StringBuilder sb = new StringBuilder(pem.length());
+        int start = 0;
+        while (start < pem.length()) {
+            int nl = pem.indexOf('\n', start);
+            if (nl < 0) {
+                nl = pem.length();
+            }
+            String line = pem.substring(start, nl).trim();
+            if (!line.isEmpty() && !line.startsWith("-----")) {
+                for (int i = 0; i < line.length(); i++) {
+                    char c = line.charAt(i);
+                    if (!Character.isWhitespace(c)) {
+                        sb.append(c);
+                    }
+                }
+            }
+            start = nl + 1;
+        }
+        byte[] der = Base64.decode(sb.toString(), Base64.DEFAULT);
         return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
     }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.2 (204)
+- Root-cause fix of the 2.1.1 device failure
+  (``auth decryption failed; privParse=PatternSyntaxException``):
+  ``ShadWireCrypto.parsePrivateKey`` used regexes
+  ``-----BEGIN[^-----]*-----`` / ``-----END[^-----]*-----`` which throw
+  PatternSyntaxException under Android's ICU regex engine. That one parser
+  is shared by RSA-OAEP auth decryption AND RSA-SHA256 request signing, so
+  every authenticated-path crypto operation was broken. Rewritten fully
+  regex-free (manual PEM line handling). Other regexes in the auth path
+  audited: phone normalization ``[^0-9]`` and server-JSON sanitize
+  ``\s`` patterns are valid and device-proven (sendCode path).
+
 ## 2.1.1 (203)
 - Hotfix after 2.1.0 device test: server now accepts signIn (PEM public-key fix
   confirmed working — INVALID INPUT gone), but auth-token decrypt/extract failed

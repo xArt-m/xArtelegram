@@ -1,4 +1,4 @@
-# xA Sh 2.1.1 — Shad API documentation & capability matrix
+# xA Sh 2.1.2 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -191,3 +191,16 @@ lengths, decrypt attempt outcomes by algorithm name — never any secret
 values), expands decrypt candidates (lenient base64, transformV6, hex;
 OAEP-SHA1 primary + OAEP-SHA256 + PKCS1 probes) and shows the safe summary in
 the login error dialog. Live login success still requires the device test.
+
+## 2.1.2 — ROOT CAUSE of the 2.1.1 PROTOCOL_MISMATCH: broken PEM regex
+
+Device dialog (2.1.1): `auth decryption failed; privParse=PatternSyntaxException`.
+`ShadWireCrypto.parsePrivateKey` cleaned PEM via
+`replaceAll("-----BEGIN[^-----]*-----", "")` etc. Android's ICU-backed
+`java.util.regex` rejects the `[^-----]` character class, so parsing ANY
+private key threw PatternSyntaxException. The same parser backs
+`decryptRsaOaep*` (signIn auth decrypt) and `rsaSignSha256` (every
+authenticated request signature) — one bug broke the whole authenticated
+crypto path, while sendCode/signIn server acceptance (no private-key use)
+was unaffected. Fix: regex-free manual PEM parsing. Live login success
+still requires the device test of 2.1.2.
