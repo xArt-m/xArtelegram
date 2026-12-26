@@ -375,6 +375,13 @@ public class ApplicationLoader extends Application {
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
+        // xA Sh rebuild: init Shad service layer (safe diagnostics + secure
+        // session restore). Local-only work, zero network, runs before UI.
+        try {
+            org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(applicationContext);
+        } catch (Throwable ignore) {
+        }
+
         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
 
         LauncherIconController.tryFixLauncherIconIfNeeded();

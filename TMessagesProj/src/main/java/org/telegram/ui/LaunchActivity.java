@@ -421,7 +421,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }
-        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+        if (!hasShadAccount()) {
             Intent intent = getIntent();
             boolean isProxy = false;
             if (intent != null && intent.getAction() != null) {
@@ -569,8 +569,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.memoryLeakFoundException);
 
         LiteMode.addOnPowerSaverAppliedListener(onPowerSaverCallback = this::onPowerSaver);
+        // xA Sh: restore live sync for every saved Shad account (per-account loops).
+        try {
+            for (org.telegram.messenger.shad.ShadAccount acc : org.telegram.messenger.shad.ShadAccountManager.getInstance(this).getAll()) {
+                if (acc.session.authenticated) {
+                    org.telegram.messenger.shad.ShadUpdates.getInstance().start(acc);
+                }
+            }
+            org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(this).seedAllAsync();
+        } catch (Exception ignore) {
+        }
         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
-            if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+            if (!hasShadAccount()) {
                 actionBarLayout.addFragmentToStack(getClientNotActivatedFragment());
             } else {
                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
@@ -1118,11 +1128,22 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         onUserLeaveHintListeners.remove(callback);
     }
 
-    private BaseFragment getClientNotActivatedFragment() {
-        if (LoginActivity.loadCurrentState(false, currentAccount).getInt("currentViewNum", 0) != 0) {
-            return new LoginActivity();
+    private boolean hasShadAccount() {
+        try {
+            if (org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(this).hasAccounts()) {
+                return true;
+            }
+            return org.telegram.messenger.shad.ShadAccountManager.getInstance(this).size() > 0;
+        } catch (Exception e) {
+            return false;
         }
-        return new IntroActivity();
+    }
+
+    private BaseFragment getClientNotActivatedFragment() {
+        // xA Sh: ORIGINAL Telegram login UI preserved exactly (screens,
+        // layout, steps); its backend branches run the real Shad protocol
+        // via shadservice AuthRepository. No Telegram auth is ever used.
+        return new LoginActivity();
     }
 
     public FireworksOverlay getFireworksOverlay() {
@@ -3362,7 +3383,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (!pushOpened && !isNew) {
             if (AndroidUtilities.isTablet()) {
-                if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                if (!hasShadAccount()) {
                     if (layersActionBarLayout.getFragmentStack().isEmpty()) {
                         layersActionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     }
@@ -3378,7 +3399,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             } else {
                 if (actionBarLayout.getFragmentStack().isEmpty()) {
-                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                    if (!hasShadAccount()) {
                         actionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     } else {
                         MainTabsActivity mainTabsActivity = new MainTabsActivity();

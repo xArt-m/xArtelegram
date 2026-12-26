@@ -7434,6 +7434,20 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void deleteMessages(ArrayList<Integer> messages, ArrayList<Long> randoms, TLRPC.EncryptedChat encryptedChat, long dialogId, boolean forAll, int mode, boolean cacheOnly, long taskId, TLObject taskRequest, int topicId, boolean movedToScheduled, int movedToScheduledMessageId) {
+        // xA Sh: deleting synthetic Shad messages goes through the owning
+        // Shad account (real deleteMessages RPC), then mirrors locally.
+        // cacheOnly deletions (local cleanup) keep the stock local path.
+        try {
+            if (taskId == 0 && !cacheOnly && messages != null && !messages.isEmpty()
+                    && org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                            org.telegram.messenger.ApplicationLoader.applicationContext, dialogId)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext)
+                        .handleDelete(dialogId, messages, forAll);
+                return;
+            }
+        } catch (Exception ignore) {
+        }
         final boolean scheduled = mode == ChatActivity.MODE_SCHEDULED;
         final boolean quickReplies = mode == ChatActivity.MODE_QUICK_REPLIES;
         final boolean welcomeMessages = mode == ChatActivity.MODE_WELCOME_MESSAGES;
@@ -9519,6 +9533,19 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
+        // xA Sh: typing indicators for synthetic Shad dialogs use the real
+        // Shad sendChatActivity RPC on the owning account (throttled in the
+        // adapter), never MTProto. Returns true = handled locally.
+        try {
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, dialogId)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext)
+                        .handleTyping(dialogId, action);
+                return true;
+            }
+        } catch (Exception ignore) {
+        }
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
             return false;
         }

@@ -421,6 +421,42 @@ public class ConnectionsManager extends BaseController {
     }
 
     private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+        // xA Sh (2.1.0): account 0 is a pure UI shell holding Shad data. Once
+        // at least one real Shad account exists, NEVER issue MTProto requests
+        // for the shell account: Shad transport (messenger/shad, plain HTTPS)
+        // is fully independent of MTProto and of Telegram proxy settings, and
+        // no UI or Shad functionality may depend on MTProto responses. The
+        // request is completed immediately with a typed TL_error (where the
+        // caller expects one) so stock error handling proceeds normally.
+        // Other accounts keep stock behaviour untouched.
+        if (currentAccount == 0) {
+            try {
+                boolean hasShadAccount = org.telegram.messenger.shadservice.service.ShadAccountService
+                        .getInstance(ApplicationLoader.applicationContext).hasAccounts();
+                if (!hasShadAccount) {
+                    org.telegram.messenger.shad.ShadAccountManager shadAccounts =
+                            org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext);
+                    hasShadAccount = shadAccounts != null && !shadAccounts.isEmpty();
+                }
+                if (hasShadAccount) {
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("xA Sh: blocked MTProto request on shell account: " + object);
+                    }
+                    if (onComplete != null || onCompleteTimestamp != null) {
+                        TLRPC.TL_error err = new TLRPC.TL_error();
+                        err.code = 400;
+                        err.text = "SHAD_SHELL_NO_MTPROTO";
+                        if (onComplete != null) {
+                            onComplete.run(null, err);
+                        } else {
+                            onCompleteTimestamp.run(null, err, System.currentTimeMillis());
+                        }
+                    }
+                    return;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
@@ -647,6 +683,29 @@ public class ConnectionsManager extends BaseController {
     }
 
     public int getConnectionState() {
+        // xA Sh: when the Shad service is initialized, the reported state is
+        // the REAL Shad API state (discovery + valid RPC responses drive it;
+        // DNS/TCP alone never report Connected). MTProto state is irrelevant
+        // in Shad mode and must never override this.
+        try {
+            org.telegram.messenger.shadservice.service.ShadAccountService svc =
+                    org.telegram.messenger.shadservice.service.ShadAccountService.peek();
+            if (svc != null) {
+                switch (svc.connectionStateManager().state()) {
+                    case CONNECTED:
+                        return ConnectionStateConnected;
+                    case DISCOVERING:
+                    case CONNECTING_API:
+                    case CHECKING:
+                    case RECONNECTING:
+                    case AUTH_REQUIRED:
+                        return ConnectionStateConnecting;
+                    default:
+                        return ConnectionStateWaitingForNetwork;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
         if (connectionState == ConnectionStateConnected && isUpdating) {
             return ConnectionStateUpdating;
         }
