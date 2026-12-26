@@ -79,4 +79,26 @@ public class AuthRepositoryTest {
             assertEquals(ShadException.FailureKind.INVALID_INPUT, expected.kind);
         }
     }
+
+    @Test
+    public void sendCodeFindsNestedHashAndCodeLength() throws Exception {
+        FakeTransport fake = new FakeTransport(new JSONObject(
+                "{\"data\":{\"result\":{\"phone_code_hash\":\"nested-hash\","
+                        + "\"code_digits_count\":6}}}"));
+        AuthRepository.CodeResult result = new AuthRepository(fake).requestCode("09123456789", null);
+        assertEquals("nested-hash", result.attempt.phoneCodeHash);
+        assertEquals(6, result.attempt.codeDigitsCount);
+    }
+
+    @Test
+    public void conflictingNestedHashIsRejected() throws Exception {
+        FakeTransport fake = new FakeTransport(new JSONObject(
+                "{\"phone_code_hash\":\"outer\",\"data\":{\"phone_code_hash\":\"inner\"}}"));
+        try {
+            new AuthRepository(fake).requestCode("09123456789", null);
+            fail("conflicting phone code hashes accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
 }

@@ -3,6 +3,7 @@ package org.telegram.messenger.shadservice.auth;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.shadservice.config.ShadServiceConfig;
 import org.telegram.messenger.shadservice.crypto.WireCrypto;
@@ -12,7 +13,10 @@ import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
 
 import java.security.KeyPair;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Locale;
+import java.util.Set;
 
 /** Blocking Shad v6 authentication repository. Call from a background thread. */
 public final class AuthRepository {
@@ -75,7 +79,7 @@ public final class AuthRepository {
             return r;
         }
 
-        String hash = firstString(data, resp, "phone_code_hash");
+        String hash = deepString(resp, "phone_code_hash");
         if (hash == null || hash.isEmpty()) {
             throw ShadException.protocol("phone_code_hash missing in sendCode response");
         }
@@ -138,7 +142,7 @@ public final class AuthRepository {
         JSONObject resp = transport.handshakeRequest("signIn", input, attempt.tmpSession);
         JSONObject data = dataObject(resp);
 
-        String authEnc = firstString(data, resp, "auth");
+        String authEnc = deepString(resp, "auth");
         String userGuid = userGuid(data, resp);
         if (authEnc == null || authEnc.isEmpty() || userGuid == null || userGuid.isEmpty()
                 || containsWhitespace(userGuid)) {
@@ -276,38 +280,45 @@ public final class AuthRepository {
     }
 
     @Nullable
-    private static String userGuid(@Nullable JSONObject data, @Nullable JSONObject resp) {
+    private static String userGuid(@Nullable JSONObject data, @Nullable JSONObject resp)
+            throws ShadException {
+        if (resp == null) {
+            return null;
+        }
+        // SignIn has one owning user. Search the complete validated envelope,
+        // not just data.user, and reject conflicting identities instead of
+        // silently choosing the first GUID encountered.
+        String value = deepString(resp, "user_guid");
+        if (value != null) {
+            return value;
+        }
+        // Some references call the same field simply "guid". Keep the old
+        // narrow fallback for that shape; do not search arbitrary nested
+        // objects where a device/chat GUID could be mistaken for the user.
         JSONObject dataUser = data != null ? data.optJSONObject("user") : null;
-        JSONObject respUser = resp != null ? resp.optJSONObject("user") : null;
-        String value = optStr(dataUser, "user_guid", "guid");
+        JSONObject respUser = resp.optJSONObject("user");
+        value = optStr(dataUser, "guid");
         if (value == null) {
-            value = optStr(data, "user_guid", "guid");
+            value = optStr(data, "guid");
         }
         if (value == null) {
-            value = optStr(respUser, "user_guid", "guid");
+            value = optStr(respUser, "guid");
         }
         if (value == null) {
-            value = optStr(resp, "user_guid", "guid");
+            value = optStr(resp, "guid");
         }
         return value;
     }
 
     private static int codeDigitsCount(@Nullable JSONObject data, @Nullable JSONObject resp)
             throws ShadException {
-        Object value = data != null && data.has("code_digits_count")
-                ? data.opt("code_digits_count") : resp.opt("code_digits_count");
-        if (value == null || value == JSONObject.NULL) {
+        String value = deepString(resp, "code_digits_count");
+        if (value == null) {
             return 0;
         }
         final long count;
         try {
-            if (value instanceof Number) {
-                count = ((Number) value).longValue();
-            } else if (value instanceof String) {
-                count = Long.parseLong(((String) value).trim());
-            } else {
-                throw new NumberFormatException();
-            }
+            count = Long.parseLong(value.trim());
         } catch (Exception e) {
             throw ShadException.protocol("invalid code_digits_count in sendCode response");
         }
@@ -315,6 +326,69 @@ public final class AuthRepository {
             throw ShadException.protocol("invalid code_digits_count in sendCode response");
         }
         return (int) count;
+    }
+
+    /**
+     * Find one scalar field in a bounded response tree. Repeating the same
+     * value is harmless (outer and decrypted envelopes are merged), while
+     * conflicting values are a protocol error. This is deliberately stricter
+     * than the old "first match wins" behavior.
+     */
+    @Nullable
+    private static String deepString(@Nullable Object node, @NonNull String key)
+            throws ShadException {
+        Set<String> values = new HashSet<>();
+        collectDeepStrings(node, key, 0, new int[]{0}, values);
+        if (values.size() > 1) {
+            throw ShadException.protocol("conflicting " + key + " fields in server response");
+        }
+        return values.isEmpty() ? null : values.iterator().next();
+    }
+
+    private static void collectDeepStrings(@Nullable Object node, @NonNull String key,
+                                           int depth, @NonNull int[] visited,
+                                           @NonNull Set<String> values) throws ShadException {
+        if (node == null || node == JSONObject.NULL || depth > 6) {
+            return;
+        }
+        if (++visited[0] > 256) {
+            throw ShadException.protocol("server response tree is too large");
+        }
+        if (node instanceof JSONObject) {
+            JSONObject object = (JSONObject) node;
+            Object direct = object.opt(key);
+            if (direct != null && direct != JSONObject.NULL) {
+                values.add(scalarString(direct, key));
+            }
+            Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                String childKey = keys.next();
+                if (!key.equals(childKey)) {
+                    collectDeepStrings(object.opt(childKey), key, depth + 1, visited, values);
+                }
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray array = (JSONArray) node;
+            for (int i = 0; i < array.length(); i++) {
+                collectDeepStrings(array.opt(i), key, depth + 1, visited, values);
+            }
+        }
+    }
+
+    @NonNull
+    private static String scalarString(@NonNull Object value, @NonNull String key)
+            throws ShadException {
+        if (value instanceof String) {
+            String text = (String) value;
+            if (text.isEmpty()) {
+                throw ShadException.protocol("empty " + key + " in server response");
+            }
+            return text;
+        }
+        if (value instanceof Number) {
+            return String.valueOf(value);
+        }
+        throw ShadException.protocol("invalid " + key + " field in server response");
     }
 
     @NonNull

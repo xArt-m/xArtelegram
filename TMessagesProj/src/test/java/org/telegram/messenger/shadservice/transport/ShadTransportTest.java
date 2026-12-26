@@ -123,4 +123,27 @@ public class ShadTransportTest {
         assertNull(ShadTransport.normalizeHost("https://shadmessenger125.iranlms.ir/api"));
         assertNull(ShadTransport.normalizeHost("https://user@shadmessenger125.iranlms.ir/"));
     }
+
+    @Test
+    public void dataEnvelopeStatusIsValidated() throws Exception {
+        JSONObject challenge = new JSONObject(
+                "{\"data\":{\"status\":\"SendPassKey\",\"status_det\":\"SendPassKey\"}}");
+        ShadTransport.unwrap(challenge, passphrase(), "sendCode");
+        try {
+            ShadTransport.unwrap(challenge, passphrase(), "signIn");
+            fail("nested passkey challenge accepted for signIn");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PASSKEY_REQUIRED, expected.kind);
+        }
+
+        JSONObject error = new JSONObject(
+                "{\"status\":\"OK\",\"data\":{\"status\":\"ERROR\","
+                        + "\"status_det\":\"INVALID_AUTH\"}}");
+        try {
+            ShadTransport.unwrap(error, passphrase(), "getChats");
+            fail("inner auth error hidden by outer OK");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.INVALID_AUTH, expected.kind);
+        }
+    }
 }

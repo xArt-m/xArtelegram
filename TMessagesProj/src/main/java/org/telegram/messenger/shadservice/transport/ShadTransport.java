@@ -366,10 +366,7 @@ public class ShadTransport {
     @NonNull
     static JSONObject unwrap(@NonNull JSONObject outer, @NonNull String passphrase,
                              @NonNull String method) throws ShadException {
-        boolean outerHasStatus = hasStatusFields(outer);
-        if (outerHasStatus) {
-            checkStatusFields(outer, method);
-        }
+        boolean outerHasStatus = checkStatusContainers(outer, method);
         Object encValue = outer.opt("data_enc");
         if (encValue != null && encValue != JSONObject.NULL) {
             if (!(encValue instanceof String) || ((String) encValue).isEmpty()) {
@@ -391,9 +388,8 @@ public class ShadTransport {
             } catch (Exception e) {
                 throw ShadException.protocol("response payload not json");
             }
-            if (hasStatusFields(inner)) {
-                checkStatusFields(inner, method);
-            } else if (!outerHasStatus) {
+            boolean innerHasStatus = checkStatusContainers(inner, method);
+            if (!innerHasStatus && !outerHasStatus) {
                 // Both encrypted references require an explicit success status;
                 // a decrypted object without one is not proof of an RPC result.
                 throw ShadException.protocol("encrypted response has no success status");
@@ -437,6 +433,26 @@ public class ShadTransport {
 
     private static boolean hasStatusFields(@NonNull JSONObject object) {
         return object.has("status") || object.has("status_det");
+    }
+
+    /**
+     * Check status at the envelope root and in its documented data object.
+     * Both levels are independent: an outer OK must never hide an inner error.
+     * Returns false only when neither level carries a status.
+     */
+    private static boolean checkStatusContainers(@NonNull JSONObject object,
+                                                  @NonNull String method) throws ShadException {
+        boolean found = false;
+        if (hasStatusFields(object)) {
+            checkStatusFields(object, method);
+            found = true;
+        }
+        JSONObject data = object.optJSONObject("data");
+        if (data != null && hasStatusFields(data)) {
+            checkStatusFields(data, method);
+            found = true;
+        }
+        return found;
     }
 
     /** Require OK (or an explicitly documented sendCode challenge). */
