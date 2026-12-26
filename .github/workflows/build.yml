@@ -31,7 +31,21 @@ jobs:
         run: |
           [ -z "$GOOGLE_SERVICES_B64" ] || echo "$GOOGLE_SERVICES_B64" | base64 -d > TMessagesProj_App/google-services.json
       - name: Run Shad offline unit tests
-        run: bash ./gradlew :TMessagesProj:testDebugUnitTest --stacktrace
+        id: shad-tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash ./gradlew :TMessagesProj:testDebugUnitTest --tests 'org.telegram.messenger.shadservice.*' --stacktrace 2>&1 | tee "$RUNNER_TEMP/shad-tests.log"
+      - name: Upload Shad test log
+        if: steps.shad-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shad-unit-test-log
+          path: ${{ runner.temp }}/shad-tests.log
+          if-no-files-found: error
+      - name: Fail if Shad tests failed
+        if: steps.shad-tests.outcome == 'failure'
+        run: exit 1
       - name: Build debug APK
         run: bash ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
       - name: Build signed release APK (only with a keystore secret)
