@@ -421,7 +421,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }
-        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+        if (!hasShadAccount()) {
             Intent intent = getIntent();
             boolean isProxy = false;
             if (intent != null && intent.getAction() != null) {
@@ -569,8 +569,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.memoryLeakFoundException);
 
         LiteMode.addOnPowerSaverAppliedListener(onPowerSaverCallback = this::onPowerSaver);
+        // xA Sh: restore live sync for every saved Shad account (per-account loops).
+        try {
+            for (org.telegram.messenger.shad.ShadAccount acc : org.telegram.messenger.shad.ShadAccountManager.getInstance(this).getAll()) {
+                if (acc.session.authenticated) {
+                    org.telegram.messenger.shad.ShadUpdates.getInstance().start(acc);
+                }
+            }
+            org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(this).seedAllAsync();
+        } catch (Exception ignore) {
+        }
         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
-            if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+            if (!hasShadAccount()) {
                 actionBarLayout.addFragmentToStack(getClientNotActivatedFragment());
             } else {
                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
@@ -1118,11 +1128,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         onUserLeaveHintListeners.remove(callback);
     }
 
-    private BaseFragment getClientNotActivatedFragment() {
-        if (LoginActivity.loadCurrentState(false, currentAccount).getInt("currentViewNum", 0) != 0) {
-            return new LoginActivity();
+    private boolean hasShadAccount() {
+        try {
+            if (org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(this).hasAccounts()) {
+                return true;
+            }
+            return org.telegram.messenger.shad.ShadAccountManager.getInstance(this).size() > 0;
+        } catch (Exception e) {
+            return false;
         }
-        return new IntroActivity();
+    }
+
+    private BaseFragment getClientNotActivatedFragment() {
+        // xA Sh rebuild: Shad authentication only. The stock Telegram login
+        // screen is never presented in the Shad application.
+        return new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
     }
 
     public FireworksOverlay getFireworksOverlay() {
@@ -2892,7 +2912,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                                     cancelDeleteProgressDialog.dismiss();
                                     if (error == null) {
-                                        presentFragment(new LoginActivity().cancelAccountDeletion(finalPhone, params, (TLRPC.TL_auth_sentCode) response));
+                                        // xA Sh rebuild: Telegram account-deletion login flow disabled (no MTProto in Shad app).
                                     } else {
                                         AlertsCreator.processError(currentAccount, error, getActionBarLayout().getLastFragment(), req);
                                     }
@@ -3362,7 +3382,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (!pushOpened && !isNew) {
             if (AndroidUtilities.isTablet()) {
-                if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                if (!hasShadAccount()) {
                     if (layersActionBarLayout.getFragmentStack().isEmpty()) {
                         layersActionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     }
@@ -3378,7 +3398,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             } else {
                 if (actionBarLayout.getFragmentStack().isEmpty()) {
-                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                    if (!hasShadAccount()) {
                         actionBarLayout.addFragmentToStack(getClientNotActivatedFragment(), INavigationLayout.FORCE_NOT_ATTACH_VIEW);
                     } else {
                         MainTabsActivity mainTabsActivity = new MainTabsActivity();
@@ -3421,20 +3441,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public void openEmailSettings(TL_account.Password currentPassword) {
-        final LoginActivity loginActivity = new LoginActivity().changeEmail(() -> {
-            Bulletin.LottieLayout layout = new Bulletin.LottieLayout(this, null);
-            layout.setAnimation(R.raw.email_check_inbox);
-            layout.textView.setText(LocaleController.getString(R.string.YourLoginEmailChangedSuccess));
-            int duration = Bulletin.DURATION_SHORT;
-
-            BaseFragment fragment = getLastFragment();
-            if (fragment != null) {
-                Bulletin.make(fragment, layout, duration).show();
-                try {
-                    fragment.fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                } catch (Exception ignored) {}
-            }
-        });
+        // xA Sh rebuild: Telegram email-login flow removed; Shad login only.
+        final BaseFragment loginActivity = new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
 
         if (currentPassword != null && currentPassword.login_email_pattern != null) {
             SpannableStringBuilder spannable = SpannableStringBuilder.valueOf(currentPassword.login_email_pattern);

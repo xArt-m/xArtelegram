@@ -95,16 +95,16 @@ import me.vkryl.android.animator.FactorAnimator;
 
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
 
-    public static final int TABS_COUNT = 4;
+    public static final int TABS_COUNT = 3;
     /**
      * The first two pages follow the news_feed app config: News, Chats when it lets this user have News; Chats, Contacts
      * when it doesn't. The app starts at Chats either way ({@link #getStartPosition}).
      */
     private int positionChats() {
-        return 1; // iOS order: Contacts (or News) is always left of Chats
+        return 0; // xA Sh: Chats is the first page
     }
     private int positionNewsOrContacts() {
-        return 0;
+        return 1; // xA Sh: the Accounts page
     }
     /** Settings, or Calls when the user asked for that tab; with News there is no Calls tab. */
     private static final int POSITION_CALLS_OR_SETTINGS = 2;
@@ -118,7 +118,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private static final int INDEX_PROFILE = 5;
 
     /** The tabs left to right: News before Chats, Contacts after it (only one of the two is shown). */
-    private static final int[] TABS_ORDER = {INDEX_NEWS, INDEX_CONTACTS, INDEX_CHATS, INDEX_SETTINGS, INDEX_CALLS, INDEX_PROFILE};
+    private static final int[] TABS_ORDER = {INDEX_CHATS, INDEX_CONTACTS, INDEX_SETTINGS}; // xA Sh: Chats, Accounts, Settings only
 
     private int indexToPosition(int index) {
         switch (index) {
@@ -167,7 +167,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3SourceColor = new GlassSourceColor();
 
         // the pages are made by these two, and checkOptionalTabs() keeps them, the tabs and the pages together
-        newsTabShown = getMessagesController().newsFeedAllowed();
+        newsTabShown = false; // xA Sh has no News/Stories tab; page 1 is Accounts
         callsTabShown = false; // calls live in Settings, as on iOS
 
         Bulletin.Delegate delegate = new Bulletin.Delegate() {
@@ -337,22 +337,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void checkContactsTabBadge() {
+        // xA Sh: INDEX_CONTACTS is the Accounts tab; no Telegram contacts-permission badge.
         if (tabsView == null || tabs[INDEX_CONTACTS] == null) {
             return;
         }
-        if (newsTabShown) {
-            tabs[INDEX_CONTACTS].setCounter(null, true, false);
-            return;
-        }
-        final boolean hasPermission = ContactsController.hasContactsPermission();
-        if (hasPermission) {
-            MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts2", true).apply();
-        }
-        if (UserConfig.getInstance(currentAccount).syncContacts && !hasPermission && MessagesController.getGlobalNotificationsSettings().getBoolean("askAboutContacts2", true)) {
-            tabs[INDEX_CONTACTS].setCounter("!", true, true);
-        } else {
-            tabs[INDEX_CONTACTS].setCounter(null, true, true);
-        }
+        tabs[INDEX_CONTACTS].setCounter(null, true, false);
     }
 
     @Override
@@ -376,13 +365,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs = new GlassTabView[INDEX_PROFILE + 1];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_NEWS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.NEWS, R.string.NewsTitle);
-        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsAccounts); // xA Sh Accounts tab
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
         tabs[INDEX_NEWS].setOnLongClickListener(this::openNewsSettings);
-        tabs[INDEX_CONTACTS].setOnLongClickListener(this::openContactsSelector);
+        tabs[INDEX_CONTACTS].setOnLongClickListener(v -> { presentFragment(new org.telegram.messenger.shadservice.ui.ShadLoginFragment()); return true; }); // long-press Contacts = add Shad account
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
         tabs[INDEX_SETTINGS].setOnLongClickListener(this::openAccountSelector);
 
@@ -713,7 +702,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                     freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
                 }
                 if (freeAccounts > 0 && availableAccount != null) {
-                    presentFragment(new LoginActivity(availableAccount));
+                    presentFragment(new org.telegram.messenger.shadservice.ui.ShadLoginFragment());
                 } else if (!UserConfig.hasPremiumOnAccounts()) {
                     showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
                 }
@@ -885,14 +874,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     @Override
     protected BaseFragment createBaseFragmentAt(int position) {
         if (position == positionNewsOrContacts()) {
-            if (newsTabShown) {
-                return new NewsActivity();
-            }
-            Bundle args = new Bundle();
-            args.putBoolean("needPhonebook", true);
-            args.putBoolean("needFinishFragment", false);
-            args.putBoolean("hasMainTabs", true);
-            return new ContactsActivity(args);
+            return new XArtAccountsActivity(); // xA Sh Accounts page (unlimited Shad accounts)
         } else if (position == POSITION_CALLS_OR_SETTINGS) {
             if (callsTabShown) {
                 Bundle args = new Bundle();
@@ -1091,14 +1073,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
         } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
-            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
+            checkOptionalTabs(); // news_feed changed (or Premium), or the user's Calls tab
         }
     }
 
     /** News or Contacts, Calls or Settings: the tabs and their pages follow the news_feed app config and the user's Calls tab setting. */
     private void checkOptionalTabs() {
-        final boolean news = getMessagesController().newsFeedAllowed();
-        final boolean calls = false;
+        final boolean news = false; // xA Sh: no News/Stories tab (page 1 is Accounts)
+        final boolean calls = false; // xA Sh: no Calls tab
         final boolean newsChanged = news != newsTabShown, callsChanged = calls != callsTabShown;
         if (!newsChanged && !callsChanged) {
             return;
@@ -1165,10 +1147,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     private void checkUi_optionalTabsVisible(boolean animated) {
         if (tabsView != null) {
-            tabsView.setViewVisible(tabs[INDEX_NEWS], newsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_CONTACTS], !newsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_SETTINGS], !callsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_CALLS], callsTabShown, animated);
+            tabsView.setViewVisible(tabs[INDEX_NEWS], false, animated); // xA Sh: no News/Stories
+            tabsView.setViewVisible(tabs[INDEX_CONTACTS], true, animated); // xA Sh Accounts tab
+            tabsView.setViewVisible(tabs[INDEX_SETTINGS], true, animated);
+            tabsView.setViewVisible(tabs[INDEX_CALLS], false, animated); // xA Sh: no Calls
             tabsView.setViewVisible(tabs[INDEX_PROFILE], false, animated);
         }
     }

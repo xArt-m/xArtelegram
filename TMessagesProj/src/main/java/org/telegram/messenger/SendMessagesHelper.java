@@ -2247,6 +2247,20 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        // xA Sh: forwarding into a synthetic Shad dialog goes through the
+        // owning Shad account (real forwardMessages RPC), never MTProto.
+        // (Typed/media sends are intercepted earlier in
+        // sendMessage(SendMessageParams); this overload is the forward path.)
+        try {
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, peer)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext)
+                        .handleForward(messages, peer);
+                return 0;
+            }
+        } catch (Exception ignore) {
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;
@@ -3061,6 +3075,27 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (params == null) {
             params = new HashMap<>();
+        }
+
+        // xA Sh: editing a synthetic Shad message goes through the owning
+        // Shad account (real editMessage RPC), never MTProto. Media
+        // replacement is not in the documented Shad edit schema
+        // ({object_guid, message_id, text}) and is rejected honestly.
+        try {
+            long shadDialogId = messageObject.getDialogId();
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, shadDialogId)) {
+                if (photo != null || document != null) {
+                    android.widget.Toast.makeText(org.telegram.messenger.ApplicationLoader.applicationContext,
+                            "Shad edit: changing media is not supported", android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext)
+                        .handleEdit(messageObject, params);
+                return;
+            }
+        } catch (Exception ignore) {
         }
 
         TLRPC.Message newMsg = messageObject.messageOwner;
@@ -4002,6 +4037,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messageObject == null || parentFragment == null) {
             return;
         }
+        // xA Sh: reactions on synthetic Shad messages use the real Shad
+        // actionOnMessageReaction RPC on the owning account.
+        try {
+            long shadDialogId = messageObject.getDialogId();
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, shadDialogId)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext)
+                        .handleReaction(messageObject, visibleReactions);
+                if (callback != null) {
+                    AndroidUtilities.runOnUIThread(callback);
+                }
+                return;
+            }
+        } catch (Exception ignore) {
+        }
         TLRPC.TL_messages_sendReaction req = new TLRPC.TL_messages_sendReaction();
         if (messageObject.messageOwner.isThreadMessage && messageObject.messageOwner.fwd_from != null) {
             req.peer = getMessagesController().getInputPeer(messageObject.getFromChatId());
@@ -4439,6 +4490,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendMessage(SendMessageParams sendMessageParams) {
+        // xA Sh: synthetic Shad dialogs are sent through the owning Shad account,
+        // never through MTProto. See ShadUnifiedAdapter.handleSend.
+        try {
+            if (org.telegram.messenger.xart.ShadUnifiedAdapter.isShadDialogFor(
+                    org.telegram.messenger.ApplicationLoader.applicationContext, sendMessageParams.peer)) {
+                org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(
+                        org.telegram.messenger.ApplicationLoader.applicationContext).handleSend(sendMessageParams);
+                return;
+            }
+        } catch (Exception ignore) {
+        }
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
                 sendMessageParams.sendMessageChatArguments : SendMessageChatArguments.EMPTY;
         String message = sendMessageParams.message;

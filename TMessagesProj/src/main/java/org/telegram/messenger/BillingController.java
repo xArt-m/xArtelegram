@@ -376,15 +376,15 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
                                 if (req.purpose instanceof TLRPC.TL_inputStorePaymentAuthCode) {
                                     for (TL_update.TL_updateSentPhoneCode u : findUpdatesAndRemove((TLRPC.Updates) response, TL_update.TL_updateSentPhoneCode.class)) {
                                         AndroidUtilities.runOnUIThread(() -> {
-                                            LoginActivity fragment = LaunchActivity.findFragment(LoginActivity.class);
+                                            BaseFragment fragment = LaunchActivity.findFragment(org.telegram.messenger.shadservice.ui.ShadLoginFragment.class);
                                             if (fragment == null) {
-                                                fragment = new LoginActivity(acc.getCurrentAccount());
+                                                fragment = new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
                                                 BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                                                 if (lastFragment != null) {
                                                     lastFragment.presentFragment(fragment);
                                                 }
                                             }
-                                            fragment.open(((TLRPC.TL_inputStorePaymentAuthCode) req.purpose).phone_number, u.sent_code);
+                                            // xA Sh rebuild: Telegram Stars code flow removed; Shad login only.
                                         });
                                     }
                                 }
