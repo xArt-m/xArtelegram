@@ -44,3 +44,25 @@
 - تغییر فقط داخل `ShadUnifiedAdapter` است و از APIهای موجود استفاده می‌کند (`ShadAccountManager.get/size/getLabel`, `ShadAccount.session`). بدون import جدید.
 - کامپایلر مرجع: GitHub Actions روی همین شاخه (بخش گزارش نهایی).
 - اگر بیلد قرمز شد، تنها فایل قابل‌برگشت همین است: `git revert` کامیت U3 کافی است و بقیهٔ merge دست‌نخورده می‌ماند.
+
+---
+
+## ۵. بیلد: اولین مانع واقعی (و رفع آن)
+
+اجرای CI روی همان merge (`a2bff91`, run `51954243851`) **قرمز شد**. خطاها از کد ارثی Phase 4c بودند، نه از این شاخه:
+
+```
+> Task :TMessagesProj:compileDebugJavaWithJavac FAILED
+ShadTransport.java:188..201: error: unreported exception JSONException / Exception;
+        must be caught or declared to be thrown     (۱۰ مورد)
+```
+
+علت: متد `ShadTransport.request()` بدنهٔ `try` را فقط با `catch (ShadException)` بسته بود، در حالی که `new JSONObject()`/`put()` (که `JSONException` می‌اندازند) و `WireCrypto.aesEncrypt/rsaSignSha256` (که `Exception` می‌اندازند) داخل آن بودند. متد خواهرِ `handshakeRequest()` این catch را داشت — یعنی اشکال موضعی و ساده بود.
+
+رفع (کامیت `29eb468`): افزودن `catch (Exception e)` که خطاهای محلی JSON/رمزنگاری را به `ShadException.protocol` تبدیل می‌کند. عمداً **نه** چرخش هاست و **نه** موفقیت ساختگی: خطای پروتکل باید صریح گزارش شود.
+
+بازرسی اضافی برای اطمینان از نبودِ خطاهای مشابه:
+- اسکنر try/catch روی سه بستهٔ `shadservice`، `shad`، `xart`: تنها یک مورد مشکوک (`ShadUpdates.run`) که در بازرسی دستی `catch (Exception)` داشت → منفی کاذب.
+- بررسی همهٔ `import org.telegram...` در این سه بسته: همه resolve می‌شوند (۰ مورد گمشده).
+
+بیلد جدید: run `51958841342` روی `29eb468` — در لحظهٔ نگارش این سند در حال اجرا (مرحلهٔ `Build debug APK`؛ بیلد native تلگرام حدود یک ساعت طول می‌کشد). **نتیجهٔ آن هنوز اعلام نشده و موفق فرض نمی‌شود.**
