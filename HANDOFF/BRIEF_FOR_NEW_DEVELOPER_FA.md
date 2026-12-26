@@ -90,7 +90,7 @@
 | کد شاد در مخزن | **صفر.** جست‌وجوی `iranlms`، `shad.ir` و کلمهٔ مستقل `shad` هیچ نتیجه‌ای ندارد |
 | APK ساخته‌شده | هرگز. `XARTELEGRAM.md` و `AUDIT_STATUS_FA.md` صریحاً می‌گویند build/نصب/ورود/پیام تست نشده است |
 | تست روی دستگاه | هرگز |
-| لایهٔ MTProto در درخت | `TMessagesProj/jni/mtproto-engine/`, `TMessagesProj/jni/td/`, `TMessagesProj/jni/tgcalls/` (پین‌شده، غایب)، `org/telegram/tgnet/*`، `jni/TgNetWrapper.cpp`، `org/telegram/messenger/ConnectionsManager.java` |
+| لایهٔ MTProto در درخت | `TMessagesProj/jni/mtproto-engine/`, `TMessagesProj/jni/td/`, `TMessagesProj/jni/tgcalls/` (پین‌شده، غایب)، `org/telegram/tgnet/*` (شامل `org/telegram/tgnet/ConnectionsManager.java`)، `TMessagesProj/jni/TgNetWrapper.cpp` |
 | اسناد قدیمی موجود | `XARTELEGRAM.md`، `XARTELEGRAM_HANDOFF_FA.txt`، `AUDIT_STATUS_FA.md`، `FIREBASE_SETUP_FA.md`، `README.md` — فقط سابقهٔ تاریخی؛ **مبنای کار جدید نیستند** و نباید حذف شوند |
 
 نکتهٔ مهم برای فاز ۱: درخت فعلی یک کلاینت کامل تلگرام است؛ یعنی «رابط کاربری آماده» به‌طور جدایی‌ناپذیر با `tgnet`/MTProto درهم‌بافته است. کار اصلی پروژه، **برش دادن این درهم‌تنیدگی** است، نه ساختن UI.
