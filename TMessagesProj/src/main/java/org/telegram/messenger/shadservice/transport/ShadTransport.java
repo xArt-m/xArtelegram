@@ -622,7 +622,7 @@ public final class ShadTransport {
     }
 
     @NonNull
-    private static String readBody(@Nullable InputStream in) throws Exception {
+    private static String readBody(@Nullable InputStream in) throws IOException {
         if (in == null) {
             return "";
         }
