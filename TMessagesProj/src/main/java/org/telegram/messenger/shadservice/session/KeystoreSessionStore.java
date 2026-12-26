@@ -93,7 +93,7 @@ public final class KeystoreSessionStore implements SessionStore {
             }
             byte[] iv = WireCrypto.decodeBase64Strict(stored.substring(0, dot));
             byte[] ct = WireCrypto.decodeBase64Strict(stored.substring(dot + 1));
-            if (iv == null || ct == null || iv.length == 0 || ct.length == 0) {
+            if (iv == null || ct == null || iv.length != 12 || ct.length < 16) {
                 ShadDiagnostics.log("session-store", "load rejected malformed encrypted record");
                 return null;
             }
@@ -110,23 +110,12 @@ public final class KeystoreSessionStore implements SessionStore {
             // A malformed value must not turn a pending record into registered.
             boolean deviceRegistered = true;
             if (o.has("device_registered")) {
-                Object registration = o.opt("device_registered");
-                if (registration instanceof Boolean) {
-                    deviceRegistered = (Boolean) registration;
-                } else if (registration instanceof String) {
-                    String value = (String) registration;
-                    if ("true".equalsIgnoreCase(value) || "1".equals(value)) {
-                        deviceRegistered = true;
-                    } else if ("false".equalsIgnoreCase(value) || "0".equals(value)) {
-                        deviceRegistered = false;
-                    } else {
-                        ShadDiagnostics.log("session-store", "load rejected invalid registration state");
-                        return null;
-                    }
-                } else {
+                Boolean parsedRegistration = parseDeviceRegistered(o.opt("device_registered"));
+                if (parsedRegistration == null) {
                     ShadDiagnostics.log("session-store", "load rejected invalid registration state");
                     return null;
                 }
+                deviceRegistered = parsedRegistration;
             }
             String pem = o.optString("pem", "");
             byte[] authKey = WireCrypto.decodeBase64Strict(o.optString("auth", ""));
@@ -158,6 +147,33 @@ public final class KeystoreSessionStore implements SessionStore {
             }
         }
         return out;
+    }
+
+    @Nullable
+    private static Boolean parseDeviceRegistered(@Nullable Object value) {
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if (value instanceof String) {
+            String text = ((String) value).trim();
+            if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+                return true;
+            }
+            if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+                return false;
+            }
+            return null;
+        }
+        if (value instanceof Number) {
+            double number = ((Number) value).doubleValue();
+            if (number == 0.0) {
+                return false;
+            }
+            if (number == 1.0) {
+                return true;
+            }
+        }
+        return null;
     }
 
     @NonNull

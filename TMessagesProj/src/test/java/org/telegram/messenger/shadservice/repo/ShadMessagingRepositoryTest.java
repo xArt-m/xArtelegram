@@ -164,4 +164,81 @@ public class ShadMessagingRepositoryTest {
         }
         assertTrue(fake.inputs.isEmpty());
     }
+
+    @Test
+    public void messagePageAcceptsUpdatedMessagesAndContinuationAlias() throws Exception {
+        FakeTransport fake = new FakeTransport(json(
+                "{\"data\":{\"updated_messages\":[{\"message_id\":\"7\",\"text\":\"x\"}],"
+                        + "\"new_has_continue\":true,\"new_max_id\":\"7\"}}"));
+        AppMessagePage page = new ShadMessagingRepository(fake).getMessagesPage(
+                "u0-owner", session("u0-owner"), "g0-owner", null, 20);
+        assertEquals(1, page.messages.size());
+        assertEquals("7", page.nextMaxId);
+        assertTrue(page.hasContinue);
+        assertEquals("g0-owner", page.messages.get(0).chatGuid);
+    }
+
+    @Test
+    public void conflictingNestedMessageIdentityIsRejected() throws Exception {
+        FakeTransport fake = new FakeTransport(json(
+                "{\"data\":{\"messages\":[{\"message_id\":\"8\",\"object_guid\":\"g0-owner\","
+                        + "\"message\":{\"message_id\":\"9\",\"object_guid\":\"g0-owner\"}}]}}"));
+        try {
+            new ShadMessagingRepository(fake).getMessagesPage(
+                    "u0-owner", session("u0-owner"), "g0-owner", null, 20);
+            fail("conflicting nested message IDs accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
+
+    @Test
+    public void sendRejectsCrossChatResponse() throws Exception {
+        FakeTransport fake = new FakeTransport(json(
+                "{\"data\":{\"message_update\":{\"message_id\":\"42\","
+                        + "\"message\":{\"message_id\":\"42\",\"object_guid\":\"u0-other\"}}}}"));
+        try {
+            new ShadMessagingRepository(fake).sendMessage(
+                    "u0-owner", session("u0-owner"), "u0-peer", "hello", null);
+            fail("cross-chat send response accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
+
+    @Test
+    public void conflictingContinuationFieldsAreRejected() throws Exception {
+        FakeTransport fake = new FakeTransport(json(
+                "{\"data\":{\"chats\":[],\"has_continue\":true,\"new_has_continue\":false}}"));
+        try {
+            new ShadMessagingRepository(fake).getConversations("u0-owner", session("u0-owner"));
+            fail("conflicting continuation fields accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
+
+    @Test
+    public void deleteLimitIsValidatedBeforeRpc() throws Exception {
+        FakeTransport fake = new FakeTransport();
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i <= 50; i++) {
+            ids.add("id-" + i);
+        }
+        try {
+            new ShadMessagingRepository(fake).deleteMessages(
+                    "u0-owner", session("u0-owner"), "g0-owner", ids, true);
+            fail("over-limit delete accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.INVALID_INPUT, expected.kind);
+        }
+        assertTrue(fake.inputs.isEmpty());
+    }
+
+    @Test
+    public void conversationRejectsConflictingNestedGuid() throws Exception {
+        assertEquals(null, AppConversation.fromJson(json(
+                "{\"object_guid\":\"g0-owner\",\"group\":{\"group_guid\":\"g0-other\"}}"),
+                "u0-owner"));
+    }
 }
