@@ -211,6 +211,11 @@ public final class ShadTransport {
                     continue;
                 }
                 throw e;
+            } catch (Exception e) {
+                // Checked exceptions from org.json / JCA (JSONException, crypto
+                // provider failures) are LOCAL protocol faults: never rotate the
+                // host and never retried blindly (see class doc above).
+                throw ShadException.protocol("request build failed: " + e.getClass().getSimpleName());
             }
         }
         if (lastNet != null) {
