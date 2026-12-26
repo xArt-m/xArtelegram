@@ -62,8 +62,9 @@ public final class AppUser {
             cur = next;
         }
         JSONObject contact = cur.optJSONObject("contact");
-        if (contact != null && (next = contact.optJSONObject("user")) != null) {
-            cur = next;
+        if (contact != null) {
+            next = contact.optJSONObject("user");
+            cur = next != null ? next : contact;
         }
         if ((next = cur.optJSONObject("data")) != null) {
             cur = next;
@@ -117,7 +118,7 @@ public final class AppUser {
     }
 
     @Nullable
-    static String str(@NonNull JSONObject o, @NonNull String... keys) {
+    public static String str(@NonNull JSONObject o, @NonNull String... keys) {
         for (String k : keys) {
             Object v = o.opt(k);
             if (v instanceof String) {

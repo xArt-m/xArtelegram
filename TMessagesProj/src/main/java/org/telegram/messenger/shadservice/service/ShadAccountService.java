@@ -9,6 +9,7 @@ import org.telegram.messenger.shadservice.auth.AuthRepository;
 import org.telegram.messenger.shadservice.diag.ShadDiagnostics;
 import org.telegram.messenger.shadservice.errors.ShadException;
 import org.telegram.messenger.shadservice.model.AppAccount;
+import org.telegram.messenger.shadservice.repo.ShadMessagingRepository;
 import org.telegram.messenger.shadservice.session.KeystoreSessionStore;
 import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.session.SessionStore;
@@ -74,9 +75,10 @@ public final class ShadAccountService {
                     }
                     AppAccount acc = new AppAccount(accountId, s.phoneNumber,
                             s.serverUserGuid, System.currentTimeMillis());
+                    AccountRuntime runtime = new AccountRuntime(accountId, s);
                     synchronized (accounts) {
                         accounts.put(accountId, acc);
-                        runtimes.put(accountId, new AccountRuntime(accountId, s));
+                        runtimes.put(accountId, runtime);
                     }
                 } catch (Exception e) {
                     ShadDiagnostics.logError("account-restore-one", e);
@@ -98,10 +100,40 @@ public final class ShadAccountService {
         return new AuthRepository(transport);
     }
 
+    @NonNull
+    public ShadMessagingRepository messagingRepository() {
+        return new ShadMessagingRepository(transport);
+    }
+
     public boolean hasAccounts() {
         synchronized (accounts) {
             return !accounts.isEmpty();
         }
+    }
+
+    /** True when at least one restored/new account still needs registerDevice. */
+    public boolean hasPendingRegistration() {
+        synchronized (accounts) {
+            for (AccountRuntime runtime : runtimes.values()) {
+                if (!runtime.session.deviceRegistered) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Return one pending session for the login/retry screen after process restart. */
+    @Nullable
+    public ShadSession pendingSession() {
+        synchronized (accounts) {
+            for (AccountRuntime runtime : runtimes.values()) {
+                if (!runtime.session.deviceRegistered) {
+                    return runtime.session;
+                }
+            }
+        }
+        return null;
     }
 
     @NonNull
@@ -135,11 +167,17 @@ public final class ShadAccountService {
         }
         AppAccount acc = new AppAccount(accountId, session.phoneNumber,
                 session.serverUserGuid, createdAt);
-        // Persist first. If AndroidKeyStore or SharedPreferences fails, the
-        // in-memory registry is not changed and no false account is exposed.
-        store.save(accountId, session);
-        AccountRuntime previous;
+        // Validate and construct the runtime before exposing/persisting it.
+        // If AndroidKeyStore or SharedPreferences fails, the in-memory registry
+        // is not changed and no false account is exposed.
         AccountRuntime current = new AccountRuntime(accountId, session);
+        try {
+            store.save(accountId, session);
+        } catch (ShadException e) {
+            current.close();
+            throw e;
+        }
+        AccountRuntime previous;
         synchronized (accounts) {
             previous = runtimes.put(accountId, current);
             accounts.put(accountId, acc);
@@ -151,15 +189,60 @@ public final class ShadAccountService {
         return acc;
     }
 
+    /**
+     * Retry registration for a session whose signIn succeeded but whose first
+     * registerDevice request was interrupted. The old session remains intact
+     * on every failure; a successful retry replaces only this account runtime.
+     */
+    public void retryDeviceRegistration(@NonNull String accountId) throws ShadException {
+        AccountRuntime oldRuntime = runtimeFor(accountId);
+        if (oldRuntime == null) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT,
+                    "account is not connected");
+        }
+        ShadSession session = oldRuntime.session;
+        if (session.deviceRegistered) {
+            return;
+        }
+        transport.request("registerDevice", AuthRepository.deviceInput(session), session);
+        ShadSession registered = session.withDeviceRegistered(true);
+        AccountRuntime current = new AccountRuntime(accountId, registered);
+        boolean installed = false;
+        try {
+            synchronized (accounts) {
+                if (accounts.get(accountId) == null || runtimes.get(accountId) != oldRuntime) {
+                    throw new ShadException(ShadException.FailureKind.INVALID_INPUT,
+                            "account changed during device registration");
+                }
+                // Do not expose a registered runtime until its durable record is
+                // also committed. removeAccount takes the same map lock.
+                store.save(accountId, registered);
+                runtimes.put(accountId, current);
+                installed = true;
+            }
+        } finally {
+            if (!installed) {
+                current.close();
+            }
+        }
+        oldRuntime.close();
+        ShadDiagnostics.log("account-service", "device registration retried result=OK");
+    }
+
     @Nullable
     public ShadSession sessionFor(@NonNull String accountId) {
         AccountRuntime runtime = runtimeFor(accountId);
         return runtime != null ? runtime.session : null;
     }
 
-    /** This branch is a Shad-only application; Telegram MTProto is never a fallback. */
+    /**
+     * @deprecated The service package is not connected to stock application
+     * startup yet. Do not use this flag to claim that Telegram startup or
+     * MTProto paths have been disabled; the host gate is still pending.
+     */
+    @Deprecated
     public static boolean isShadBackendEnabled() {
-        return true;
+        return false;
     }
 
     /** Remove one account (stored session + runtime); others untouched. */

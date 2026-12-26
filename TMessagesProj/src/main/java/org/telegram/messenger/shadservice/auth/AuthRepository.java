@@ -3,7 +3,6 @@ package org.telegram.messenger.shadservice.auth;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.shadservice.config.ShadServiceConfig;
 import org.telegram.messenger.shadservice.crypto.WireCrypto;
@@ -13,18 +12,9 @@ import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
 
 import java.security.KeyPair;
+import java.util.Locale;
 
-/**
- * Shad v6 authentication repository.
- *
- * <p>The same RSA key pair is kept in the in-memory {@link LoginAttempt} from
- * sendCode through signIn. The public value sent to the server is
- * transformV6(base64(PEM text)); the private value is used only to decrypt the
- * server-returned auth token. No cleartext auth fallback is accepted.</p>
- *
- * <p>All methods are blocking and must be called from a background thread.
- * Diagnostics contain no phone, code, token, key, or response body.</p>
- */
+/** Blocking Shad v6 authentication repository. Call from a background thread. */
 public final class AuthRepository {
 
     private final ShadTransport transport;
@@ -60,30 +50,23 @@ public final class AuthRepository {
         attempt.tmpSession = WireCrypto.generateTmpSession();
         attempt.phoneNormalized = phone;
         attempt.deviceHash = "web-" + WireCrypto.randomHex(8);
-        try {
-            attempt.keyPair = WireCrypto.generateRsaKeyPair2048();
-            attempt.publicKey = WireCrypto.publicKeyForWire(attempt.keyPair.getPublic());
-        } catch (Exception e) {
-            throw new ShadException(ShadException.FailureKind.PROTOCOL,
-                    "RSA key generation failed: " + e.getClass().getSimpleName(),
-                    -1, null, e);
-        }
-
+        // Public v6 references create the key pair at signIn, not here. Keeping
+        // no key in sendCode also avoids associating a later auth token with a
+        // key that was never used for this attempt.
         JSONObject input = new JSONObject();
         try {
             input.put("phone_number", phone);
-            // MAXRubika-compatible nullable pass_key; public_key is also sent
-            // so servers that use it during sendCode can associate the same key.
             input.put("pass_key", passKey != null ? passKey : JSONObject.NULL);
             input.put("send_type", "SMS");
-            input.put("public_key", attempt.publicKey);
         } catch (Exception e) {
             throw ShadException.protocol("bad sendCode input");
         }
         JSONObject resp = transport.handshakeRequest("sendCode", input, attempt.tmpSession);
         JSONObject data = dataObject(resp);
 
-        if (containsStatus(resp, data, "SendPassKey") || containsStatus(resp, data, "SendPassword")) {
+        if (containsStatus(resp, data, "SendPassKey") || containsStatus(resp, data, "SendPassword")
+                || containsStatus(resp, data, "PasskeyRequired") || containsStatus(resp, data, "PasswordRequired")
+                || containsStatus(resp, data, "PASSKEY_REQUIRED") || containsStatus(resp, data, "PASSWORD_REQUIRED")) {
             CodeResult r = new CodeResult();
             r.attempt = attempt;
             r.needsPasskey = true;
@@ -92,15 +75,12 @@ public final class AuthRepository {
             return r;
         }
 
-        String hash = optStr(data, "phone_code_hash");
-        if (hash == null) {
-            hash = deepFindString(resp, "phone_code_hash", 0);
-        }
+        String hash = firstString(data, resp, "phone_code_hash");
         if (hash == null || hash.isEmpty()) {
             throw ShadException.protocol("phone_code_hash missing in sendCode response");
         }
         attempt.phoneCodeHash = hash;
-        attempt.codeDigitsCount = data != null ? data.optInt("code_digits_count", 0) : 0;
+        attempt.codeDigitsCount = codeDigitsCount(data, resp);
         CodeResult r = new CodeResult();
         r.attempt = attempt;
         r.needsPasskey = false;
@@ -111,24 +91,39 @@ public final class AuthRepository {
     // ----------------------------------------------------------------- signIn
 
     /**
-     * Complete login only after signIn returns a decryptable 32-character auth
-     * token and registerDevice confirms the new session. Any failure is fatal
-     * to this login attempt; it is never converted into a local fake session.
+     * Complete signIn only after a decryptable 32-character auth token and
+     * server user GUID are obtained. A network-only registerDevice failure
+     * returns an explicitly pending session; protocol/auth failures never do.
      */
     @NonNull
     public ShadSession signIn(@NonNull LoginAttempt attempt, @NonNull String codeRaw)
             throws ShadException {
-        String code = toLatinDigits(codeRaw);
-        if (code.isEmpty()) {
-            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "empty code");
+        String code = strictDigits(codeRaw, false);
+        if (code == null || code.isEmpty() || code.length() > 16) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid verification code");
         }
         if (attempt.codeDigitsCount > 0 && code.length() != attempt.codeDigitsCount) {
             throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid code length");
         }
         if (attempt.phoneCodeHash == null || attempt.phoneCodeHash.isEmpty()
-                || attempt.tmpSession == null || attempt.keyPair == null
-                || attempt.publicKey == null) {
+                || attempt.tmpSession == null || attempt.phoneNormalized == null) {
             throw ShadException.protocol("incomplete login attempt; request a new code");
+        }
+        try {
+            // Generate once immediately before the first signIn. Reusing the
+            // same pair on a retry is required when the server did not process
+            // the first request; generating a new pair would invalidate it.
+            if (attempt.keyPair == null) {
+                attempt.keyPair = WireCrypto.generateRsaKeyPair2048();
+                attempt.publicKey = WireCrypto.publicKeyForWire(attempt.keyPair.getPublic());
+            }
+            if (attempt.publicKey == null) {
+                attempt.publicKey = WireCrypto.publicKeyForWire(attempt.keyPair.getPublic());
+            }
+        } catch (Exception e) {
+            throw new ShadException(ShadException.FailureKind.PROTOCOL,
+                    "RSA key generation failed: " + e.getClass().getSimpleName(),
+                    -1, null, e);
         }
 
         JSONObject input = new JSONObject();
@@ -143,35 +138,45 @@ public final class AuthRepository {
         JSONObject resp = transport.handshakeRequest("signIn", input, attempt.tmpSession);
         JSONObject data = dataObject(resp);
 
-        String authEnc = deepFindString(resp, "auth", 0);
-        String userGuid = deepFindString(resp, "user_guid", 0);
-        String phone = data != null ? optStr(data, "phone") : null;
-        if (phone == null) {
-            phone = attempt.phoneNormalized;
-        }
-        if (authEnc == null || userGuid == null || userGuid.isEmpty()) {
-            throw ShadException.protocol("signIn response missing auth/user_guid");
+        String authEnc = firstString(data, resp, "auth");
+        String userGuid = userGuid(data, resp);
+        if (authEnc == null || authEnc.isEmpty() || userGuid == null || userGuid.isEmpty()
+                || containsWhitespace(userGuid)) {
+            throw ShadException.protocol("signIn response missing valid auth/user_guid");
         }
         byte[] authKey = WireCrypto.decryptAuth(authEnc, attempt.keyPair.getPrivate());
         if (!WireCrypto.isPlausibleAuth(authKey)) {
             ShadDiagnostics.log("auth", "signIn result=auth-decrypt-failed");
             throw ShadException.protocol("auth decryption failed or returned an invalid token");
         }
+        String phone = attempt.phoneNormalized;
+        String returnedPhone = firstString(data, resp, "phone", "phone_number");
+        if (returnedPhone != null) {
+            String normalizedReturned = normalizePhone(returnedPhone);
+            if (!phone.equals(normalizedReturned)) {
+                throw ShadException.protocol("signIn returned a different phone number");
+            }
+        }
 
         String pem = privateKeyPem(attempt.keyPair);
         ShadSession session = new ShadSession(userGuid, phone,
-                ShadServiceConfig.USER_AGENT, pem, authKey, attempt.deviceHash);
-
-        // registerDevice is mandatory according to the Shad v6 contract. Do
-        // not defer network, protocol, or authentication failures: without a
-        // confirmed registration subsequent RPCs can return NOT_REGISTERED.
-        transport.request("registerDevice", deviceInput(session), session);
-        ShadDiagnostics.log("auth", "registerDevice result=OK");
-        ShadDiagnostics.log("auth", "signIn result=OK");
+                ShadServiceConfig.USER_AGENT, pem, authKey, attempt.deviceHash, false);
+        try {
+            transport.request("registerDevice", deviceInput(session), session);
+            session = session.withDeviceRegistered(true);
+            ShadDiagnostics.log("auth", "registerDevice result=OK");
+            ShadDiagnostics.log("auth", "signIn result=OK");
+        } catch (ShadException e) {
+            if (e.kind != ShadException.FailureKind.NETWORK) {
+                throw e;
+            }
+            ShadDiagnostics.log("auth", "registerDevice result=pending-network");
+            ShadDiagnostics.log("auth", "signIn result=auth-ok-registration-pending");
+        }
         return session;
     }
 
-    /** Exact registerDevice model used by the verified web protocol flow. */
+    /** registerDevice model from the public Shad web reference flow. */
     @NonNull
     public static JSONObject deviceInput(@NonNull ShadSession session) throws ShadException {
         if (session.deviceHash == null || session.deviceHash.isEmpty()) {
@@ -194,35 +199,23 @@ public final class AuthRepository {
 
     // -------------------------------------------------------------- phone utils
 
-    /** Map ASCII, Arabic, Persian, and full-width decimal digits to ASCII. */
+    /** Map supported decimal digits to ASCII; invalid input returns empty. */
     @NonNull
     public static String toLatinDigits(@Nullable String s) {
-        if (s == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c >= '0' && c <= '9') {
-                sb.append(c);
-            } else if (c >= '\u0660' && c <= '\u0669') {
-                sb.append((char) ('0' + (c - '\u0660')));
-            } else if (c >= '\u06F0' && c <= '\u06F9') {
-                sb.append((char) ('0' + (c - '\u06F0')));
-            } else if (c >= '\uFF10' && c <= '\uFF19') {
-                sb.append((char) ('0' + (c - '\uFF10')));
-            }
-        }
-        return sb.toString();
+        String value = strictDigits(s, true);
+        return value != null ? value : "";
     }
 
     /**
      * Normalize Iranian local forms without destroying international numbers.
-     * The wire form contains digits only and no leading plus sign.
+     * Letters and other arbitrary punctuation are rejected, not discarded.
      */
     @NonNull
     public static String normalizePhone(@NonNull String raw) throws ShadException {
-        String d = toLatinDigits(raw);
+        String d = strictDigits(raw, true);
+        if (d == null || d.isEmpty()) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid phone number");
+        }
         if (d.startsWith("00")) {
             d = d.substring(2);
         }
@@ -231,7 +224,7 @@ public final class AuthRepository {
         } else if (d.length() == 10 && d.startsWith("9")) {
             d = "98" + d;
         }
-        if (d.length() < 10 || d.length() > 15) {
+        if (d.startsWith("0") || d.length() < 10 || d.length() > 15) {
             throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "invalid phone number");
         }
         return d;
@@ -252,22 +245,76 @@ public final class AuthRepository {
         return sb.toString();
     }
 
-    @Nullable
+    @NonNull
     private static JSONObject dataObject(@NonNull JSONObject resp) {
         JSONObject d = resp.optJSONObject("data");
         return d != null ? d : resp;
     }
 
     @Nullable
-    private static String optStr(@NonNull JSONObject o, @NonNull String key) {
-        Object v = o.opt(key);
-        if (v instanceof String && !((String) v).isEmpty()) {
-            return (String) v;
+    private static String optStr(@Nullable JSONObject o, @NonNull String... keys) {
+        if (o == null) {
+            return null;
         }
-        if (v instanceof Number) {
-            return String.valueOf(v);
+        for (String key : keys) {
+            Object value = o.opt(key);
+            if (value instanceof String && !((String) value).isEmpty()) {
+                return (String) value;
+            }
+            if (value instanceof Number) {
+                return String.valueOf(value);
+            }
         }
         return null;
+    }
+
+    @Nullable
+    private static String firstString(@Nullable JSONObject first, @Nullable JSONObject second,
+                                      @NonNull String... keys) {
+        String value = optStr(first, keys);
+        return value != null ? value : optStr(second, keys);
+    }
+
+    @Nullable
+    private static String userGuid(@Nullable JSONObject data, @Nullable JSONObject resp) {
+        JSONObject dataUser = data != null ? data.optJSONObject("user") : null;
+        JSONObject respUser = resp != null ? resp.optJSONObject("user") : null;
+        String value = optStr(dataUser, "user_guid", "guid");
+        if (value == null) {
+            value = optStr(data, "user_guid", "guid");
+        }
+        if (value == null) {
+            value = optStr(respUser, "user_guid", "guid");
+        }
+        if (value == null) {
+            value = optStr(resp, "user_guid", "guid");
+        }
+        return value;
+    }
+
+    private static int codeDigitsCount(@Nullable JSONObject data, @Nullable JSONObject resp)
+            throws ShadException {
+        Object value = data != null && data.has("code_digits_count")
+                ? data.opt("code_digits_count") : resp.opt("code_digits_count");
+        if (value == null || value == JSONObject.NULL) {
+            return 0;
+        }
+        final long count;
+        try {
+            if (value instanceof Number) {
+                count = ((Number) value).longValue();
+            } else if (value instanceof String) {
+                count = Long.parseLong(((String) value).trim());
+            } else {
+                throw new NumberFormatException();
+            }
+        } catch (Exception e) {
+            throw ShadException.protocol("invalid code_digits_count in sendCode response");
+        }
+        if (count < 0 || count > 16) {
+            throw ShadException.protocol("invalid code_digits_count in sendCode response");
+        }
+        return (int) count;
     }
 
     @NonNull
@@ -278,52 +325,68 @@ public final class AuthRepository {
     private static boolean containsStatus(@NonNull JSONObject resp, @Nullable JSONObject data,
                                           @NonNull String needle) {
         String[] keys = {"status", "status_det", "app_status", "send_type", "type"};
-        for (String k : keys) {
-            String v = optStr(resp, k);
-            if (v != null && v.contains(needle)) {
+        String expected = needle.toUpperCase(Locale.US);
+        for (String key : keys) {
+            String value = optStr(resp, key);
+            if (value != null && value.toUpperCase(Locale.US).contains(expected)) {
                 return true;
             }
-            if (data != null) {
-                v = optStr(data, k);
-                if (v != null && v.contains(needle)) {
-                    return true;
-                }
+            value = optStr(data, key);
+            if (value != null && value.toUpperCase(Locale.US).contains(expected)) {
+                return true;
             }
         }
         return false;
     }
 
-    /** Depth-limited field search; values are never included in diagnostics. */
+    /** Strictly translate supported digits; optionally allow phone punctuation. */
     @Nullable
-    static String deepFindString(@Nullable JSONObject o, @NonNull String key, int depth) {
-        if (o == null || depth > 6) {
+    private static String strictDigits(@Nullable String input, boolean phoneFormatting) {
+        if (input == null) {
             return null;
         }
-        String direct = optStr(o, key);
-        if (direct != null) {
-            return direct;
-        }
-        java.util.Iterator<String> it = o.keys();
-        while (it.hasNext()) {
-            Object v = o.opt(it.next());
-            if (v instanceof JSONObject) {
-                String r = deepFindString((JSONObject) v, key, depth + 1);
-                if (r != null) {
-                    return r;
+        StringBuilder out = new StringBuilder(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            int digit = latinDigit(c);
+            if (digit >= 0) {
+                out.append((char) ('0' + digit));
+            } else if (Character.isWhitespace(c)) {
+                if (!phoneFormatting) {
+                    return null;
                 }
-            } else if (v instanceof JSONArray) {
-                JSONArray arr = (JSONArray) v;
-                for (int i = 0; i < arr.length(); i++) {
-                    Object el = arr.opt(i);
-                    if (el instanceof JSONObject) {
-                        String r = deepFindString((JSONObject) el, key, depth + 1);
-                        if (r != null) {
-                            return r;
-                        }
-                    }
-                }
+            } else if (phoneFormatting && (c == '+' || c == '-' || c == '(' || c == ')'
+                    || c == '.' || c == '/')) {
+                // Formatting is ignored only for phone numbers, never for OTP.
+            } else {
+                return null;
             }
         }
-        return null;
+        return out.toString();
+    }
+
+    private static int latinDigit(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= '\u0660' && c <= '\u0669') {
+            return c - '\u0660';
+        }
+        if (c >= '\u06F0' && c <= '\u06F9') {
+            return c - '\u06F0';
+        }
+        if (c >= '\uFF10' && c <= '\uFF19') {
+            return c - '\uFF10';
+        }
+        return -1;
+    }
+
+    private static boolean containsWhitespace(@NonNull String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

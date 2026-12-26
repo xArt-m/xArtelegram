@@ -28,19 +28,21 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * Shad login screen (phone → optional passkey → SMS code), presented by
- * LaunchActivity whenever no Shad account exists yet. All network work runs
+ * Shad login screen (phone → optional passkey → SMS code), intended to be
+ * presented by a Shad-aware LaunchActivity when no account exists. All network work runs
  * on a background executor; the UI only reflects server-confirmed results.
- * On success the app restarts into LaunchActivity, whose gate now sees the
- * stored Shad account and opens the main shell. No Telegram login is shown
- * anywhere in this flow.
+ * On success the app restarts into LaunchActivity. The host activity must
+ * explicitly choose the Shad login/main fragment; this fragment does not
+ * assume that the stock Telegram gate has already been replaced. A pending
+ * device registration remains visible and retryable instead of being hidden.
  */
 public class ShadLoginFragment extends BaseFragment {
 
-    private enum Stage {PHONE, PASSWORD, CODE}
+    private enum Stage {PHONE, PASSWORD, CODE, RETRY_REGISTRATION}
 
     private Stage stage = Stage.PHONE;
     private AuthRepository.LoginAttempt attempt;
+    private ShadSession pendingSession;
     private EditText phoneInput;
     private EditText passwordInput;
     private EditText codeInput;
@@ -127,6 +129,21 @@ public class ShadLoginFragment extends BaseFragment {
         stLp.topMargin = (int) (16 * density);
         statusText.setLayoutParams(stLp);
         root.addView(statusText);
+
+        // A network-only registration failure is durable. Restore its pending
+        // state instead of losing the retry after process death.
+        try {
+            ShadSession restored = ShadAccountService.getInstance(context).pendingSession();
+            if (restored != null) {
+                pendingSession = restored;
+                stage = Stage.RETRY_REGISTRATION;
+                actionButton.setText("Retry device registration");
+                setStatus("Signed in, but device registration is pending. "
+                        + "Reconnect and retry; the session is saved.");
+            }
+        } catch (Exception ignored) {
+            // The normal phone/code flow remains available if local restore fails.
+        }
 
         return root;
     }
@@ -218,6 +235,34 @@ public class ShadLoginFragment extends BaseFragment {
                     }
                 }
             });
+        } else if (stage == Stage.RETRY_REGISTRATION) {
+            final ShadSession pending = pendingSession;
+            if (pending == null) {
+                setStatus("No pending session. Request a new code.");
+                return;
+            }
+            setBusy(true);
+            bg().execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        service.retryDeviceRegistration(pending.serverUserGuid);
+                        pendingSession = null;
+                        AndroidUtilities.runOnUIThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                setBusy(false);
+                                openMainAfterLogin();
+                            }
+                        });
+                    } catch (final ShadException e) {
+                        fail("Device registration is still pending. Reconnect and retry: "
+                                + e.getMessage());
+                    } catch (final Exception e) {
+                        fail("Device registration is still pending. Reconnect and retry.");
+                    }
+                }
+            });
         } else {
             final String code = codeInput.getText().toString();
             final AuthRepository.LoginAttempt att = attempt;
@@ -232,18 +277,26 @@ public class ShadLoginFragment extends BaseFragment {
                     try {
                         final ShadSession session = repo.signIn(att, code);
                         service.addAccount(session);
+                        if (!session.deviceRegistered) {
+                            pendingSession = session;
+                            AndroidUtilities.runOnUIThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    setBusy(false);
+                                    stage = Stage.RETRY_REGISTRATION;
+                                    actionButton.setText("Retry device registration");
+                                    setStatus("Signed in, but device registration is pending. "
+                                            + "Reconnect and retry; the session is saved.");
+                                }
+                            });
+                            return;
+                        }
+                        pendingSession = null;
                         AndroidUtilities.runOnUIThread(new Runnable() {
                             @Override
                             public void run() {
                                 setBusy(false);
-                                Context ctx = getContext();
-                                if (ctx != null) {
-                                    Intent i = new Intent(ctx, LaunchActivity.class);
-                                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                                            | Intent.FLAG_ACTIVITY_CLEAR_TASK
-                                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                                    ctx.startActivity(i);
-                                }
+                                openMainAfterLogin();
                             }
                         });
                     } catch (final ShadException e) {
@@ -253,6 +306,18 @@ public class ShadLoginFragment extends BaseFragment {
                     }
                 }
             });
+        }
+    }
+
+    /** Restart only after a registered account is durable, or after retry succeeds. */
+    private void openMainAfterLogin() {
+        Context ctx = getContext();
+        if (ctx != null) {
+            Intent i = new Intent(ctx, LaunchActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            ctx.startActivity(i);
         }
     }
 

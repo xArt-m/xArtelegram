@@ -43,7 +43,12 @@ public final class ShadDiagnostics {
     /** Log one safe diagnostic line to Logcat and the on-device file. */
     public static synchronized void log(String stage, String safeDetail) {
         String line = stage + " " + (safeDetail != null ? safeDetail : "");
-        Log.i(TAG, line);
+        try {
+            Log.i(TAG, line);
+        } catch (RuntimeException ignored) {
+            // Local JVM tests use Android stubs; diagnostics must never break
+            // the caller on those stubs or on a restricted device.
+        }
         File f = logFile;
         if (f == null) {
             return;
@@ -74,7 +79,11 @@ public final class ShadDiagnostics {
             log(stage, "error=null");
             return;
         }
-        Log.e(TAG, stage + " failed: " + t.getClass().getSimpleName());
+        try {
+            Log.e(TAG, stage + " failed: " + t.getClass().getSimpleName());
+        } catch (RuntimeException ignored) {
+            // Keep diagnostics best-effort in local JVM tests as well.
+        }
         log(stage, "exception=" + t.getClass().getSimpleName());
     }
 }

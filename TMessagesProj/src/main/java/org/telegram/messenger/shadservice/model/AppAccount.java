@@ -3,13 +3,10 @@ package org.telegram.messenger.shadservice.model;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import java.util.UUID;
-
 /**
- * Local identity of one connected Shad account. The {@code localId} is a
- * client-generated stable key used for storage and routing; it is NOT a
- * protocol identifier. {@code serverUserGuid} is filled from the server
- * session once known. No other protocol fields are assumed here.
+ * Local identity of one Shad account. For connected accounts {@code localId}
+ * is the server user GUID used as the storage/routing key. No account data
+ * is shared between different {@code localId} values.
  */
 public final class AppAccount {
 
@@ -19,12 +16,6 @@ public final class AppAccount {
     /** Best-known own display name (from getUserInfo self); may be empty. */
     public String displayNameHint = "";
     public final long createdAtMs;
-
-    public AppAccount(@NonNull String phoneNumber) {
-        this.localId = UUID.randomUUID().toString();
-        this.phoneNumber = phoneNumber;
-        this.createdAtMs = System.currentTimeMillis();
-    }
 
     public AppAccount(@NonNull String localId, @Nullable String phoneNumber,
                       @Nullable String serverUserGuid, long createdAtMs) {

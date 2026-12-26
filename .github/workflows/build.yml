@@ -30,6 +30,8 @@ jobs:
           GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_B64 }}
         run: |
           [ -z "$GOOGLE_SERVICES_B64" ] || echo "$GOOGLE_SERVICES_B64" | base64 -d > TMessagesProj_App/google-services.json
+      - name: Run Shad offline unit tests
+        run: bash ./gradlew :TMessagesProj:testDebugUnitTest --stacktrace
       - name: Build debug APK
         run: bash ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
       - name: Build signed release APK (only with a keystore secret)

@@ -27,14 +27,18 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Stateless Shad v6 HTTP transport.
+ * Stateless Shad v6 HTTP transport. Every authenticated call receives the
+ * owning account's session explicitly; no session is stored here.
  *
- * <p>No session is stored here: every authenticated call receives the owning
- * account's session explicitly. All sockets use Proxy.NO_PROXY and only
- * iranlms.ir API hosts discovered from Shad are accepted. There is no Telegram
- * host, MTProto connection, proxy fallback, or silent cleartext response path.</p>
+ * <p>Only HTTPS destinations on iranlms.ir are accepted and sockets use
+ * {@link Proxy#NO_PROXY}. There is no Telegram host, MTProto connection, proxy
+ * fallback, or cleartext response fallback. The wire format remains a
+ * candidate until a real server/device test confirms it.</p>
  */
-public final class ShadTransport {
+public class ShadTransport {
+
+    public ShadTransport() {
+    }
 
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
 
@@ -85,9 +89,8 @@ public final class ShadTransport {
     @NonNull
     private List<String> discoverHosts() {
         List<String> out = new ArrayList<>();
-        // Current web contract: POST getDCs/api_version=4. Older Android
-        // clients used GET with API/socket maps; support both without assuming
-        // that one response shape is the only valid one.
+        // The public references disagree on discovery HTTP method/shape. Try
+        // the documented POST first, then GET, and accept only validated hosts.
         try {
             JSONObject request = new JSONObject();
             request.put("api_version", "4");
@@ -116,8 +119,12 @@ public final class ShadTransport {
     private void getDiscovery(@NonNull List<String> out) throws Exception {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(ShadServiceConfig.DC_DISCOVERY_URL)
-                    .openConnection(Proxy.NO_PROXY);
+            String host = normalizeHost(ShadServiceConfig.DC_DISCOVERY_URL);
+            if (host == null) {
+                throw ShadException.protocol("invalid discovery host");
+            }
+            conn = (HttpURLConnection) new URL("https://" + host + "/").openConnection(Proxy.NO_PROXY);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(ShadServiceConfig.CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(ShadServiceConfig.READ_TIMEOUT_MS);
@@ -183,12 +190,11 @@ public final class ShadTransport {
     }
 
     /**
-     * Accept only HTTPS Shad/IranLMS API destinations. In particular, a
-     * compromised or malformed discovery response cannot redirect requests to
-     * Telegram or an arbitrary host.
+     * Accept only HTTPS Shad/IranLMS API destinations. Discovery cannot redirect
+     * credentials or message payloads to Telegram or an arbitrary host.
      */
     @Nullable
-    private static String normalizeHost(@Nullable String value) {
+    static String normalizeHost(@Nullable String value) {
         if (value == null) {
             return null;
         }
@@ -198,7 +204,12 @@ public final class ShadTransport {
         }
         try {
             URL url = new URL(text.contains("://") ? text : "https://" + text);
-            if (!"https".equalsIgnoreCase(url.getProtocol())) {
+            if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null
+                    || url.getQuery() != null || url.getFragment() != null) {
+                return null;
+            }
+            String path = url.getPath();
+            if (path != null && !path.isEmpty() && !"/".equals(path)) {
                 return null;
             }
             String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.US);
@@ -206,6 +217,9 @@ public final class ShadTransport {
                 return null;
             }
             int port = url.getPort();
+            if (port >= 0 && (port <= 0 || port > 65535)) {
+                return null;
+            }
             return port >= 0 && port != 443 ? host + ":" + port : host;
         } catch (Exception ignored) {
             return null;
@@ -218,31 +232,48 @@ public final class ShadTransport {
     @NonNull
     public JSONObject request(@NonNull String method, @NonNull JSONObject input,
                               @NonNull ShadSession session) throws ShadException {
+        if (method == null || method.isEmpty() || input == null || session == null) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "missing RPC argument");
+        }
+        if (!session.deviceRegistered && !"registerDevice".equals(method)) {
+            throw new ShadException(ShadException.FailureKind.INVALID_AUTH,
+                    "device registration is pending; registerDevice must be retried first");
+        }
         PrivateKey key = session.getPrivateKey();
         if (key == null) {
             throw ShadException.protocol("session private key unavailable");
         }
         final String passphrase;
+        final String dataEnc;
+        final String signature;
         try {
             passphrase = WireCrypto.derivePassphrase(session.getAuthKey());
+            JSONObject inner = new JSONObject();
+            inner.put("client", clientMeta());
+            inner.put("method", method);
+            inner.put("input", input);
+            dataEnc = WireCrypto.base64Encode(WireCrypto.aesEncrypt(
+                    inner.toString().getBytes(StandardCharsets.UTF_8), passphrase));
+            signature = WireCrypto.base64Encode(WireCrypto.rsaSignSha256(
+                    dataEnc.getBytes(StandardCharsets.UTF_8), key));
         } catch (Exception e) {
-            throw ShadException.protocol("session auth material invalid");
+            throw ShadException.protocol("request build failed: " + e.getClass().getSimpleName());
         }
+
+        JSONObject outer = new JSONObject();
+        try {
+            outer.put("api_version", ShadServiceConfig.API_VERSION);
+            outer.put("auth", WireCrypto.transformV6(session.getAuthString()));
+            outer.put("data_enc", dataEnc);
+            outer.put("sign", signature);
+        } catch (Exception e) {
+            throw ShadException.protocol("request envelope build failed");
+        }
+
         ShadException lastNet = null;
+        boolean failover = allowsFailover(method);
         for (String host : candidateHosts()) {
             try {
-                JSONObject inner = new JSONObject();
-                inner.put("client", clientMeta());
-                inner.put("method", method);
-                inner.put("input", input);
-                String dataEnc = WireCrypto.base64Encode(WireCrypto.aesEncrypt(
-                        inner.toString().getBytes(StandardCharsets.UTF_8), passphrase));
-                JSONObject outer = new JSONObject();
-                outer.put("api_version", ShadServiceConfig.API_VERSION);
-                outer.put("auth", WireCrypto.transformV6(session.getAuthString()));
-                outer.put("data_enc", dataEnc);
-                outer.put("sign", WireCrypto.base64Encode(WireCrypto.rsaSignSha256(
-                        dataEnc.getBytes(StandardCharsets.UTF_8), key)));
                 JSONObject response = unwrap(postJson(host, outer), passphrase, method);
                 ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=ok");
                 return response;
@@ -250,11 +281,14 @@ public final class ShadTransport {
                 if (e.kind == ShadException.FailureKind.NETWORK) {
                     lastNet = e;
                     ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=network-fail");
+                    // Repeating a mutating RPC on another host can duplicate a
+                    // send/delete/reaction after an ambiguous network failure.
+                    if (!failover) {
+                        throw e;
+                    }
                     continue;
                 }
                 throw e;
-            } catch (Exception e) {
-                throw ShadException.protocol("request build failed: " + e.getClass().getSimpleName());
             }
         }
         if (lastNet != null) {
@@ -267,39 +301,51 @@ public final class ShadTransport {
     @NonNull
     public JSONObject handshakeRequest(@NonNull String method, @NonNull JSONObject input,
                                        @NonNull String tmpSession) throws ShadException {
-        if (tmpSession.length() < 32) {
+        if (method == null || method.isEmpty() || input == null || tmpSession == null) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT, "missing handshake argument");
+        }
+        if (tmpSession.length() != 32) {
             throw ShadException.protocol("bad tmp session");
         }
         final String passphrase;
+        final String dataEnc;
         try {
-            passphrase = WireCrypto.derivePassphrase(tmpSession.getBytes(StandardCharsets.UTF_8));
+            passphrase = WireCrypto.derivePassphrase(tmpSession.getBytes(StandardCharsets.US_ASCII));
+            JSONObject inner = new JSONObject();
+            inner.put("client", clientMeta());
+            inner.put("method", method);
+            inner.put("input", input);
+            dataEnc = WireCrypto.base64Encode(WireCrypto.aesEncrypt(
+                    inner.toString().getBytes(StandardCharsets.UTF_8), passphrase));
         } catch (Exception e) {
-            throw ShadException.protocol("bad tmp session");
+            throw ShadException.protocol("handshake build failed: " + e.getClass().getSimpleName());
         }
+        JSONObject outer = new JSONObject();
+        try {
+            outer.put("api_version", ShadServiceConfig.API_VERSION);
+            outer.put("tmp_session", tmpSession);
+            outer.put("data_enc", dataEnc);
+        } catch (Exception e) {
+            throw ShadException.protocol("handshake envelope build failed");
+        }
+
         ShadException lastNet = null;
         for (String host : candidateHosts()) {
             try {
-                JSONObject inner = new JSONObject();
-                inner.put("client", clientMeta());
-                inner.put("method", method);
-                inner.put("input", input);
-                String dataEnc = WireCrypto.base64Encode(WireCrypto.aesEncrypt(
-                        inner.toString().getBytes(StandardCharsets.UTF_8), passphrase));
-                JSONObject outer = new JSONObject();
-                outer.put("api_version", ShadServiceConfig.API_VERSION);
-                outer.put("tmp_session", tmpSession);
-                outer.put("data_enc", dataEnc);
                 JSONObject response = unwrap(postJson(host, outer), passphrase, method);
                 ShadDiagnostics.log("handshake", "method=" + method + " host=" + host + " result=ok");
                 return response;
             } catch (ShadException e) {
                 if (e.kind == ShadException.FailureKind.NETWORK) {
                     lastNet = e;
+                    // Do not repeat signIn/sendCode after an ambiguous failure;
+                    // the caller can explicitly request a fresh login attempt.
+                    if ("signIn".equals(method) || "sendCode".equals(method)) {
+                        throw e;
+                    }
                     continue;
                 }
                 throw e;
-            } catch (Exception e) {
-                throw ShadException.protocol("handshake build failed: " + e.getClass().getSimpleName());
             }
         }
         if (lastNet != null) {
@@ -308,48 +354,111 @@ public final class ShadTransport {
         throw ShadException.network("no candidate Shad hosts", null);
     }
 
-    /** Decrypt and validate an outer response envelope. */
-    @NonNull
-    private JSONObject unwrap(@NonNull JSONObject outer, @NonNull String passphrase,
-                              @NonNull String method) throws ShadException {
-        if (outer.has("status") || outer.has("status_det")) {
-            checkStatusFields(outer, method);
-        }
-        String dataEnc = outer.optString("data_enc", "");
-        if (dataEnc.isEmpty()) {
-            // Plain responses are accepted only with an explicit OK status and
-            // a data member; an arbitrary JSON object is not a successful RPC.
-            checkStatusFields(outer, method);
-            if (!outer.has("data")) {
-                throw ShadException.protocol("missing data_enc/data for method=" + method);
-            }
-            return outer;
-        }
-        byte[] encrypted = WireCrypto.decodeBase64Lenient(dataEnc);
-        if (encrypted == null) {
-            throw ShadException.protocol("bad data_enc encoding");
-        }
-        final byte[] plain;
-        try {
-            plain = WireCrypto.aesDecrypt(encrypted, passphrase);
-        } catch (Exception e) {
-            throw ShadException.protocol("response decrypt failed");
-        }
-        final JSONObject inner;
-        try {
-            inner = new JSONObject(new String(plain, StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw ShadException.protocol("response payload not json");
-        }
-        checkStatusFields(inner, method);
-        return inner;
+    private static boolean allowsFailover(@NonNull String method) {
+        return method.startsWith("get") || "getDCs".equals(method);
     }
 
-    /** Require OK (or an explicitly documented passkey challenge). */
-    private void checkStatusFields(@NonNull JSONObject object, @NonNull String method) throws ShadException {
-        String status = object.optString("status", "");
-        String detail = object.optString("status_det", "");
+    /**
+     * Decrypt and validate an outer response envelope. This is package-visible
+     * deliberately so offline tests can exercise response parsing without a
+     * network or Android runtime.
+     */
+    @NonNull
+    static JSONObject unwrap(@NonNull JSONObject outer, @NonNull String passphrase,
+                             @NonNull String method) throws ShadException {
+        boolean outerHasStatus = hasStatusFields(outer);
+        if (outerHasStatus) {
+            checkStatusFields(outer, method);
+        }
+        Object encValue = outer.opt("data_enc");
+        if (encValue != null && encValue != JSONObject.NULL) {
+            if (!(encValue instanceof String) || ((String) encValue).isEmpty()) {
+                throw ShadException.protocol("data_enc must be a nonempty string");
+            }
+            byte[] encrypted = WireCrypto.decodeBase64Strict((String) encValue);
+            if (encrypted == null || encrypted.length == 0 || (encrypted.length & 15) != 0) {
+                throw ShadException.protocol("bad data_enc encoding or ciphertext length");
+            }
+            final byte[] plain;
+            try {
+                plain = WireCrypto.aesDecrypt(encrypted, passphrase);
+            } catch (Exception e) {
+                throw ShadException.protocol("response decrypt failed");
+            }
+            final JSONObject inner;
+            try {
+                inner = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                throw ShadException.protocol("response payload not json");
+            }
+            if (hasStatusFields(inner)) {
+                checkStatusFields(inner, method);
+            } else if (!outerHasStatus) {
+                // Both encrypted references require an explicit success status;
+                // a decrypted object without one is not proof of an RPC result.
+                throw ShadException.protocol("encrypted response has no success status");
+            }
+            return mergeResponse(outer, inner);
+        }
+        if (outer.has("data_enc")) {
+            throw ShadException.protocol("data_enc must not be null");
+        }
+        if (!outerHasStatus) {
+            throw ShadException.protocol("response has neither a validated status nor data_enc");
+        }
+        // An explicit OK/SendCode status is required for a plain response.
+        // A bare JSON object is never treated as a successful RPC.
+        return outer;
+    }
+
+    @NonNull
+    private static JSONObject mergeResponse(@NonNull JSONObject outer, @NonNull JSONObject inner)
+            throws ShadException {
+        JSONObject merged = new JSONObject();
+        copyExcept(outer, merged, "data_enc");
+        copyExcept(inner, merged, "data_enc");
+        return merged;
+    }
+
+    private static void copyExcept(@NonNull JSONObject source, @NonNull JSONObject target,
+                                   @NonNull String excluded) throws ShadException {
+        Iterator<String> keys = source.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!excluded.equals(key)) {
+                try {
+                    target.put(key, source.opt(key));
+                } catch (Exception e) {
+                    throw ShadException.protocol("could not merge response payload");
+                }
+            }
+        }
+    }
+
+    private static boolean hasStatusFields(@NonNull JSONObject object) {
+        return object.has("status") || object.has("status_det");
+    }
+
+    /** Require OK (or an explicitly documented sendCode challenge). */
+    static void checkStatusFields(@NonNull JSONObject object, @NonNull String method) throws ShadException {
+        if (!hasStatusFields(object)) {
+            return;
+        }
+        String status = statusString(object, "status");
+        String detail = statusString(object, "status_det");
+        if (status.isEmpty() && detail.isEmpty()) {
+            throw ShadException.protocol("empty response status for method=" + method);
+        }
         if (isPasskeyChallenge(status) || isPasskeyChallenge(detail)) {
+            if ("sendCode".equals(method)) {
+                return;
+            }
+            throw new ShadException(ShadException.FailureKind.PASSKEY_REQUIRED,
+                    "passkey required for method=" + method, -1,
+                    detail.isEmpty() ? status : detail);
+        }
+        if ("SendCode".equals(status) && "sendCode".equals(method)
+                && (detail.isEmpty() || "OK".equals(detail))) {
             return;
         }
         if ("OK".equals(status) && (detail.isEmpty() || "OK".equals(detail))) {
@@ -362,7 +471,7 @@ public final class ShadTransport {
         } else if (combined.contains("CODE_IS_EXPIRED") || combined.contains("CODEISEXPIRED")) {
             kind = ShadException.FailureKind.CODE_EXPIRED;
         } else if (combined.contains("INVALID_AUTH") || combined.contains("AUTH_EXPIRED")
-                || combined.contains("NOT_REGISTERED") || combined.contains("AUTH")) {
+                || combined.contains("NOT_REGISTERED") || combined.contains("INVALIDPASSKEY")) {
             kind = ShadException.FailureKind.INVALID_AUTH;
         } else if (combined.contains("INVALID_INPUT") || combined.contains("INVALID INPUT")) {
             kind = ShadException.FailureKind.INVALID_INPUT;
@@ -372,8 +481,26 @@ public final class ShadTransport {
         throw new ShadException(kind, "server status=" + status + " det=" + detail, -1, serverStatus);
     }
 
+    @NonNull
+    private static String statusString(@NonNull JSONObject object, @NonNull String key) throws ShadException {
+        if (!object.has(key)) {
+            return "";
+        }
+        Object value = object.opt(key);
+        if (value instanceof String) {
+            return (String) value;
+        }
+        if (value instanceof Number) {
+            return String.valueOf(value);
+        }
+        throw ShadException.protocol("response status field must be a string: " + key);
+    }
+
     private static boolean isPasskeyChallenge(@NonNull String value) {
-        return value.contains("SendPassKey") || value.contains("SendPassword");
+        String upper = value.toUpperCase(Locale.US);
+        return upper.contains("SENDPASSKEY") || upper.contains("SENDPASSWORD")
+                || upper.contains("PASSKEY_REQUIRED") || upper.contains("PASSWORD_REQUIRED")
+                || upper.contains("PASSKEYREQUIRED") || upper.contains("PASSWORDREQUIRED");
     }
 
     // ------------------------------------------------------------------- HTTP
@@ -381,6 +508,9 @@ public final class ShadTransport {
     /** POST one outer JSON object to a validated Shad API host. */
     @NonNull
     public JSONObject postJson(@NonNull String host, @NonNull JSONObject outer) throws ShadException {
+        if (outer == null) {
+            throw ShadException.protocol("missing JSON request body");
+        }
         String normalized = normalizeHost(host);
         if (normalized == null) {
             throw ShadException.protocol("unapproved network destination");
@@ -389,6 +519,7 @@ public final class ShadTransport {
         try {
             URL url = new URL("https://" + normalized + "/");
             conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(ShadServiceConfig.CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(ShadServiceConfig.READ_TIMEOUT_MS);
@@ -409,6 +540,10 @@ public final class ShadTransport {
             int code = conn.getResponseCode();
             if (code != 200) {
                 ShadDiagnostics.log("http", "host=" + normalized + " http=" + code);
+                if (code == 401 || code == 403) {
+                    throw new ShadException(ShadException.FailureKind.INVALID_AUTH,
+                            "http " + code, code, null);
+                }
                 if (code == 408 || code == 429 || code >= 500) {
                     throw ShadException.network("http " + code, null);
                 }

@@ -33,6 +33,9 @@ public final class AccountRuntime {
     private volatile long lastSuccessAtMs;
 
     public AccountRuntime(@NonNull String accountId, @NonNull ShadSession session) {
+        if (accountId.isEmpty() || !accountId.equals(session.serverUserGuid)) {
+            throw new IllegalArgumentException("runtime account and session must have the same server GUID");
+        }
         this.accountId = accountId;
         this.session = session;
         this.executor = Executors.newSingleThreadExecutor(new ThreadFactory() {

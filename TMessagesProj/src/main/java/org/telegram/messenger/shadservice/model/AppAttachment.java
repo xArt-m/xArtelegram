@@ -33,8 +33,8 @@ public final class AppAttachment {
         AppAttachment a = new AppAttachment();
         a.fileId = AppUser.str(o, "file_id", "fileId", "id");
         a.accessHashRec = AppUser.str(o, "access_hash_rec", "accessHashRec");
-        a.fileName = AppUser.str(o, "name", "file_name", "fileName");
-        a.mimeType = AppUser.str(o, "mime_type", "mimeType");
+        a.fileName = AppUser.str(o, "file_name", "name", "fileName");
+        a.mimeType = AppUser.str(o, "mime", "mime_type", "mimeType");
         a.sizeBytes = optLong(o, "size", "file_size", -1L);
         a.width = (int) optLong(o, "width", null, -1L);
         a.height = (int) optLong(o, "height", null, -1L);

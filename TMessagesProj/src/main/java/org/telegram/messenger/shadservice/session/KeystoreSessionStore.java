@@ -4,14 +4,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.util.Base64;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 import org.telegram.messenger.shadservice.diag.ShadDiagnostics;
 import org.telegram.messenger.shadservice.errors.ShadException;
+import org.telegram.messenger.shadservice.crypto.WireCrypto;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
@@ -47,6 +46,10 @@ public final class KeystoreSessionStore implements SessionStore {
 
     @Override
     public void save(@NonNull String accountId, @NonNull ShadSession session) throws ShadException {
+        if (accountId.isEmpty() || !accountId.equals(session.serverUserGuid)) {
+            throw new ShadException(ShadException.FailureKind.INVALID_INPUT,
+                    "session storage account and server GUID differ");
+        }
         try {
             JSONObject o = new JSONObject();
             o.put("v", 1);
@@ -54,14 +57,15 @@ public final class KeystoreSessionStore implements SessionStore {
             o.put("phone", session.phoneNumber != null ? session.phoneNumber : "");
             o.put("ua", session.userAgent);
             o.put("device_hash", session.deviceHash);
+            o.put("device_registered", session.deviceRegistered);
             o.put("pem", session.privateKeyPem);
-            o.put("auth", Base64.encodeToString(session.getAuthKey(), Base64.NO_WRAP));
+            o.put("auth", WireCrypto.base64Encode(session.getAuthKey()));
             byte[] plain = o.toString().getBytes(StandardCharsets.UTF_8);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
             byte[] ct = cipher.doFinal(plain);
-            String stored = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
-                    + "." + Base64.encodeToString(ct, Base64.NO_WRAP);
+            String stored = WireCrypto.base64Encode(cipher.getIV())
+                    + "." + WireCrypto.base64Encode(ct);
             // A session is not considered added until the encrypted record is
             // synchronously durable. apply() could lose it on immediate process death.
             if (!prefs.edit().putString(KEY_PREFIX + accountId, stored).commit()) {
@@ -87,8 +91,12 @@ public final class KeystoreSessionStore implements SessionStore {
             if (dot < 0) {
                 return null;
             }
-            byte[] iv = Base64.decode(stored.substring(0, dot), Base64.DEFAULT);
-            byte[] ct = Base64.decode(stored.substring(dot + 1), Base64.DEFAULT);
+            byte[] iv = WireCrypto.decodeBase64Strict(stored.substring(0, dot));
+            byte[] ct = WireCrypto.decodeBase64Strict(stored.substring(dot + 1));
+            if (iv == null || ct == null || iv.length == 0 || ct.length == 0) {
+                ShadDiagnostics.log("session-store", "load rejected malformed encrypted record");
+                return null;
+            }
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] plain = cipher.doFinal(ct);
@@ -97,13 +105,38 @@ public final class KeystoreSessionStore implements SessionStore {
             String phone = o.optString("phone", "");
             String ua = o.optString("ua", "");
             String deviceHash = o.optString("device_hash", "");
+            // Records written before this field existed are assumed to have
+            // completed registration; new pending records always persist false.
+            // A malformed value must not turn a pending record into registered.
+            boolean deviceRegistered = true;
+            if (o.has("device_registered")) {
+                Object registration = o.opt("device_registered");
+                if (registration instanceof Boolean) {
+                    deviceRegistered = (Boolean) registration;
+                } else if (registration instanceof String) {
+                    String value = (String) registration;
+                    if ("true".equalsIgnoreCase(value) || "1".equals(value)) {
+                        deviceRegistered = true;
+                    } else if ("false".equalsIgnoreCase(value) || "0".equals(value)) {
+                        deviceRegistered = false;
+                    } else {
+                        ShadDiagnostics.log("session-store", "load rejected invalid registration state");
+                        return null;
+                    }
+                } else {
+                    ShadDiagnostics.log("session-store", "load rejected invalid registration state");
+                    return null;
+                }
+            }
             String pem = o.optString("pem", "");
-            byte[] authKey = Base64.decode(o.optString("auth", ""), Base64.DEFAULT);
-            if (guid.isEmpty() || pem.isEmpty() || authKey == null || authKey.length != 32) {
-                ShadDiagnostics.log("session-store", "load rejected malformed");
+            byte[] authKey = WireCrypto.decodeBase64Strict(o.optString("auth", ""));
+            if (guid.isEmpty() || !accountId.equals(guid) || pem.isEmpty()
+                    || !WireCrypto.isPlausibleAuth(authKey)) {
+                ShadDiagnostics.log("session-store", "load rejected malformed or cross-account record");
                 return null;
             }
-            return new ShadSession(guid, phone.isEmpty() ? null : phone, ua, pem, authKey, deviceHash);
+            return new ShadSession(guid, phone.isEmpty() ? null : phone, ua, pem, authKey,
+                    deviceHash, deviceRegistered);
         } catch (Exception e) {
             ShadDiagnostics.logError("session-store-load", e);
             return null;

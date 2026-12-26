@@ -1,7 +1,5 @@
 package org.telegram.messenger.shadservice.crypto;
 
-import android.util.Base64;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -19,6 +17,7 @@ import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import javax.crypto.Cipher;
@@ -26,30 +25,24 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Shad v6 wire cryptography, rewritten fresh for the service layer.
+ * Candidate Shad v6 wire cryptography based on the public client references.
+ * This class does not establish that a server accepted a particular profile;
+ * live device verification remains a separate gate.
  *
- * <p>Protocol facts (device-proven in 2.1.2, see ARCHITECTURE_AUDIT.md §6a):
- * AES-256-CBC with zero IV; passphrase derived from 32 auth bytes in chunk
- * order [16:24][0:8][24:32][8:16] mapped ((c-'a'+9)%26)+'a'; requests signed
- * RSA PKCS#1 v1.5 SHA-256 over the encrypted payload; login {@code auth}
- * values are RSA-encrypted and decrypted with the client private key.</p>
- *
- * <p>Hard build lessons baked in (ARCHITECTURE_AUDIT.md §6b):
- * <b>zero regex anywhere</b> (Android ICU rejects classes like {@code [^-----]} —
- * that was the 2.1.1 login-killer); PKCS#1 CRT fallback uses
- * {@link RSAPrivateCrtKeySpec}; only <b>named</b> OAEP transformations are used
- * because `OAEPParameterSpec` does not exist in this compile SDK.</p>
+ * <p>The implementation uses AES-256-CBC with a zero IV, the reference
+ * passphrase chunk order, RSA PKCS#1 v1.5 SHA-256 request signatures, and
+ * RSA-OAEP-SHA1 login auth decryption. Private keys may be PKCS#8 or PKCS#1;
+ * authentication responses never fall back to cleartext or PKCS#1 v1.5.</p>
  */
 public final class WireCrypto {
 
-    private static final String[] OAEP_TRANSFORMS = {
-            "RSA/ECB/OAEPWithSHA-1AndMGF1Padding",
-            "RSA/ECB/OAEPWithSHA-256AndMGF1Padding",
-            "RSA/ECB/PKCS1Padding"
-    };
+    private static final String OAEP_SHA1 = "RSA/ECB/OAEPWithSHA-1AndMGF1Padding";
+    private static final char[] BASE64_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
 
-    /** Attempt names of the last decryptAuth call (algorithm names only — safe). */
-    public static final List<String> lastDecryptAttempts = new ArrayList<>();
+    /** Algorithm names only; never include tokens, keys, or response bodies. */
+    public static final List<String> lastDecryptAttempts =
+            Collections.synchronizedList(new ArrayList<String>());
 
     private WireCrypto() {
     }
@@ -66,7 +59,7 @@ public final class WireCrypto {
     /** PEM (SubjectPublicKeyInfo) text for the signIn {@code public_key} field. */
     @NonNull
     public static String publicKeyPem(@NonNull PublicKey key) {
-        String b64 = Base64.encodeToString(key.getEncoded(), Base64.NO_WRAP);
+        String b64 = base64Encode(key.getEncoded());
         StringBuilder sb = new StringBuilder();
         sb.append("-----BEGIN PUBLIC KEY-----\n");
         for (int i = 0; i < b64.length(); i += 64) {
@@ -74,24 +67,20 @@ public final class WireCrypto {
             sb.append('\n');
         }
         // The reference clients base64-encode the PEM text, including its
-        // terminating newline. Keep that exact representation on the wire.
+        // terminating newline, and then apply the v6 character transform.
         sb.append("-----END PUBLIC KEY-----\n");
         return sb.toString();
     }
 
-    /**
-     * The value expected by Shad v6 signIn: transformV6(base64(PEM text)),
-     * not base64(DER) and not a raw PEM document.
-     */
+    /** The signIn value is transformV6(base64(PEM text)), not raw PEM/DER. */
     @NonNull
     public static String publicKeyForWire(@NonNull PublicKey key) {
         return transformV6(base64Encode(publicKeyPem(key).getBytes(StandardCharsets.US_ASCII)));
     }
 
     /**
-     * Parse a PEM private key with NO regex: manual line scan (skip
-     * {@code -----} lines, concatenate body), PKCS#8 first, PKCS#1 DER
-     * fallback via a minimal DER reader and {@link RSAPrivateCrtKeySpec}.
+     * Parse a PEM private key without regex. Both PKCS#8 and traditional
+     * PKCS#1 are supported because persisted reference sessions use both.
      */
     @NonNull
     public static PrivateKey parsePrivateKey(@NonNull String pem) throws Exception {
@@ -109,14 +98,49 @@ public final class WireCrypto {
 
     @NonNull
     private static byte[] pemToDer(@NonNull String pem) {
+        String beginPkcs8 = "-----BEGIN PRIVATE KEY-----";
+        String endPkcs8 = "-----END PRIVATE KEY-----";
+        String beginPkcs1 = "-----BEGIN RSA PRIVATE KEY-----";
+        String endPkcs1 = "-----END RSA PRIVATE KEY-----";
+        String begin = null;
+        String end = null;
         StringBuilder b64 = new StringBuilder();
+        boolean inKey = false;
+        boolean foundEnd = false;
         int start = 0;
-        int len = pem.length();
-        while (start <= len) {
+        while (start <= pem.length()) {
             int nl = pem.indexOf('\n', start);
-            String line = (nl < 0) ? pem.substring(start) : pem.substring(start, nl);
+            String line = nl < 0 ? pem.substring(start) : pem.substring(start, nl);
             String t = trimAscii(line);
-            if (!t.isEmpty() && !startsWith(t, "-----")) {
+            if (!inKey) {
+                if (begin == null && (t.equals(beginPkcs8) || t.equals(beginPkcs1))) {
+                    begin = t;
+                    end = begin.equals(beginPkcs8) ? endPkcs8 : endPkcs1;
+                    inKey = true;
+                } else if (!t.isEmpty()) {
+                    throw new IllegalArgumentException("unexpected text outside private key PEM");
+                }
+            } else if (t.equals(end)) {
+                inKey = false;
+                foundEnd = true;
+                // No second key or non-whitespace trailer is accepted.
+                int rest = nl < 0 ? pem.length() : nl + 1;
+                while (rest < pem.length()) {
+                    int next = pem.indexOf('\n', rest);
+                    String tail = next < 0 ? pem.substring(rest) : pem.substring(rest, next);
+                    if (!trimAscii(tail).isEmpty()) {
+                        throw new IllegalArgumentException("unexpected text after private key PEM");
+                    }
+                    if (next < 0) {
+                        break;
+                    }
+                    rest = next + 1;
+                }
+                break;
+            } else {
+                if (t.startsWith("-----")) {
+                    throw new IllegalArgumentException("unexpected PEM boundary");
+                }
                 for (int i = 0; i < t.length(); i++) {
                     char c = t.charAt(i);
                     if (c != ' ' && c != '\t' && c != '\r') {
@@ -129,33 +153,52 @@ public final class WireCrypto {
             }
             start = nl + 1;
         }
-        return Base64.decode(b64.toString(), Base64.DEFAULT);
+        if (begin == null || !foundEnd || inKey || b64.length() == 0) {
+            throw new IllegalArgumentException("incomplete private key PEM");
+        }
+        byte[] der = decodeBase64Strict(b64.toString());
+        if (der == null || der.length == 0) {
+            throw new IllegalArgumentException("invalid private key base64");
+        }
+        return der;
     }
 
-    /** Minimal DER reader for PKCS#1: SEQUENCE of 9 INTEGERs (version + 8 CRT values). */
+    /** Minimal DER reader for PKCS#1: SEQUENCE of version + eight CRT integers. */
     @NonNull
     private static BigInteger[] parsePkcs1Crt(@NonNull byte[] der) {
         int[] pos = {0};
         readExpected(der, pos, 0x30); // SEQUENCE
-        readLength(der, pos);
+        int sequenceLength = readLength(der, pos);
+        if (sequenceLength < 0 || pos[0] + sequenceLength != der.length) {
+            throw new IllegalArgumentException("bad PKCS#1 sequence length");
+        }
+        BigInteger version = readInteger(der, pos);
+        if (!BigInteger.ZERO.equals(version)) {
+            throw new IllegalArgumentException("unsupported PKCS#1 version");
+        }
         BigInteger[] out = new BigInteger[8];
-        readInteger(der, pos); // version, ignored
         for (int i = 0; i < 8; i++) {
             out[i] = readInteger(der, pos);
+            if (out[i].signum() <= 0) {
+                throw new IllegalArgumentException("invalid PKCS#1 CRT value");
+            }
+        }
+        if (pos[0] != der.length) {
+            throw new IllegalArgumentException("trailing PKCS#1 data");
         }
         return out;
     }
 
     private static void readExpected(byte[] der, int[] pos, int tag) {
         if (pos[0] >= der.length || (der[pos[0]] & 0xff) != tag) {
-            throw new IllegalArgumentException("bad der tag");
+            throw new IllegalArgumentException("bad DER tag");
         }
         pos[0]++;
     }
 
     private static int readLength(byte[] der, int[] pos) {
         if (pos[0] >= der.length) {
-            throw new IllegalArgumentException("bad der length");
+            throw new IllegalArgumentException("bad DER length");
         }
         int b = der[pos[0]++] & 0xff;
         if ((b & 0x80) == 0) {
@@ -163,13 +206,16 @@ public final class WireCrypto {
         }
         int n = b & 0x7f;
         if (n == 0 || n > 4 || pos[0] + n > der.length) {
-            throw new IllegalArgumentException("bad der length");
+            throw new IllegalArgumentException("bad DER length");
         }
-        int len = 0;
+        long len = 0;
         for (int i = 0; i < n; i++) {
             len = (len << 8) | (der[pos[0]++] & 0xff);
         }
-        return len;
+        if (len > Integer.MAX_VALUE || pos[0] + len > der.length) {
+            throw new IllegalArgumentException("DER length out of bounds");
+        }
+        return (int) len;
     }
 
     @NonNull
@@ -177,7 +223,7 @@ public final class WireCrypto {
         readExpected(der, pos, 0x02); // INTEGER
         int len = readLength(der, pos);
         if (len <= 0 || pos[0] + len > der.length) {
-            throw new IllegalArgumentException("bad der integer");
+            throw new IllegalArgumentException("bad DER integer");
         }
         byte[] bytes = new byte[len];
         System.arraycopy(der, pos[0], bytes, 0, len);
@@ -188,11 +234,8 @@ public final class WireCrypto {
     // ------------------------------------------------------------ auth decrypt
 
     /**
-     * Try every evidenced decoding of a server {@code auth} value against the
-     * named OAEP/PKCS#1 transforms. A candidate is accepted only with valid
-     * padding AND at least 32 printable-ASCII bytes (the v6 auth key shape).
-     * Returns the decrypted bytes, or null. Attempt transform names are
-     * recorded in {@link #lastDecryptAttempts} for safe diagnostics.
+     * Decode base64/base64url RSA-OAEP-SHA1 auth and accept only a valid
+     * 32-character v6 token. No cleartext, hex, or PKCS#1 fallback is accepted.
      */
     @Nullable
     public static byte[] decryptAuth(@Nullable String authValue, @NonNull PrivateKey key) {
@@ -202,27 +245,16 @@ public final class WireCrypto {
         if (authValue == null || authValue.isEmpty()) {
             return null;
         }
-        List<byte[]> candidates = new ArrayList<>();
-        byte[] b64 = decodeBase64Lenient(authValue);
-        if (b64 != null && b64.length > 0) {
-            candidates.add(b64);
+        byte[] ciphertext = decodeBase64Strict(authValue);
+        if (ciphertext == null || ciphertext.length == 0) {
+            recordAttempt("base64", false);
+            return null;
         }
-        byte[] hex = decodeHex(authValue);
-        if (hex != null && hex.length > 0 && (b64 == null || hex.length != b64.length)) {
-            candidates.add(hex);
+        byte[] out = tryDecrypt(ciphertext, OAEP_SHA1, key);
+        recordAttempt(OAEP_SHA1, out != null);
+        if (out != null && isPlausibleAuth(out)) {
+            return out;
         }
-        for (byte[] cand : candidates) {
-            for (String transform : OAEP_TRANSFORMS) {
-                byte[] out = tryDecrypt(cand, transform, key);
-                recordAttempt(transform, out != null);
-                if (out != null && isPlausibleAuth(out)) {
-                    return out;
-                }
-            }
-        }
-        // Never accept an unencrypted/cleartext auth value as a successful
-        // login. The server contract requires RSA-OAEP decryption; accepting
-        // printable input here would turn a protocol error into a fake session.
         recordAttempt("cleartext", false);
         return null;
     }
@@ -245,9 +277,9 @@ public final class WireCrypto {
     }
 
     /**
-     * Acceptance shape from the v6 contract: exactly 32 printable, non-space
-     * ASCII characters. A shorter/longer value is a protocol error, not a
-     * session that may be used for subsequent requests.
+     * The v6 references use 32 lowercase ASCII letters and/or decimal digits.
+     * Whitespace, punctuation, uppercase, and other bytes are rejected rather
+     * than being silently normalized into a different session key.
      */
     public static boolean isPlausibleAuth(@Nullable byte[] data) {
         if (data == null || data.length != 32) {
@@ -255,7 +287,7 @@ public final class WireCrypto {
         }
         for (byte b : data) {
             int v = b & 0xff;
-            if (v <= 32 || v > 126) {
+            if (!((v >= 'a' && v <= 'z') || (v >= '0' && v <= '9'))) {
                 return false;
             }
         }
@@ -265,15 +297,13 @@ public final class WireCrypto {
     // --------------------------------------------------------------- passphrase
 
     /**
-     * v6 passphrase derivation: chunks [16:24][0:8][24:32][8:16], digits
-     * rotated by +5 and letters by +9. This is the per-character-class form
-     * used by the current Shad web reference; lowercase-only tokens produce
-     * the same result as the older letter-only implementation.
+     * Derive the 32-byte AES key using chunks [16:24][0:8][24:32][8:16].
+     * Lowercase letters rotate by +9 and digits by +5, as in the references.
      */
     @NonNull
     public static String derivePassphrase(@NonNull byte[] authKey) {
-        if (authKey.length < 32) {
-            throw new IllegalArgumentException("auth key too short");
+        if (!isPlausibleAuth(authKey)) {
+            throw new IllegalArgumentException("auth key must contain 32 lowercase letters or digits");
         }
         String secret = authBytesToString(authKey);
         int[][] chunks = {{16, 24}, {0, 8}, {24, 32}, {8, 16}};
@@ -283,12 +313,8 @@ public final class WireCrypto {
                 char c = secret.charAt(i);
                 if (c >= '0' && c <= '9') {
                     sb.append((char) ('0' + ((c - '0' + 5) % 10)));
-                } else if (c >= 'a' && c <= 'z') {
-                    sb.append((char) ('a' + ((c - 'a' + 9) % 26)));
-                } else if (c >= 'A' && c <= 'Z') {
-                    sb.append((char) ('A' + ((c - 'A' + 9) % 26)));
                 } else {
-                    throw new IllegalArgumentException("auth key contains a non-alphanumeric character");
+                    sb.append((char) ('a' + ((c - 'a' + 9) % 26)));
                 }
             }
         }
@@ -306,6 +332,9 @@ public final class WireCrypto {
 
     @NonNull
     public static byte[] aesDecrypt(@NonNull byte[] data, @NonNull String passphrase) throws Exception {
+        if (data.length == 0 || (data.length & 15) != 0) {
+            throw new IllegalArgumentException("AES-CBC ciphertext must be a nonempty block sequence");
+        }
         Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
         cipher.init(Cipher.DECRYPT_MODE, keySpec(passphrase), new IvParameterSpec(new byte[16]));
         return cipher.doFinal(data);
@@ -313,10 +342,14 @@ public final class WireCrypto {
 
     @NonNull
     private static SecretKeySpec keySpec(@NonNull String passphrase) {
-        return new SecretKeySpec(passphrase.getBytes(StandardCharsets.UTF_8), "AES");
+        byte[] key = passphrase.getBytes(StandardCharsets.UTF_8);
+        if (key.length != 16 && key.length != 24 && key.length != 32) {
+            throw new IllegalArgumentException("AES passphrase must be 16, 24, or 32 bytes");
+        }
+        return new SecretKeySpec(key, "AES");
     }
 
-    /** RSA PKCS#1 v1.5 + SHA-256 signature over the encrypted payload. */
+    /** RSA PKCS#1 v1.5 + SHA-256 signature over the base64 data_enc text. */
     @NonNull
     public static byte[] rsaSignSha256(@NonNull byte[] data, @NonNull PrivateKey key) throws Exception {
         Signature sig = Signature.getInstance("SHA256withRSA");
@@ -325,11 +358,7 @@ public final class WireCrypto {
         return sig.sign();
     }
 
-    /**
-     * v6 wire-auth transform (MAXRubika Cipher.decode_auth): per-character
-     * alphabet rotation applied to the 32-char auth string for the outer
-     * {@code auth} field of authenticated envelopes.
-     */
+    /** The reversible v6 character transform used for outer auth/public keys. */
     @NonNull
     public static String transformV6(@NonNull String auth) {
         StringBuilder sb = new StringBuilder(auth.length());
@@ -365,9 +394,12 @@ public final class WireCrypto {
         return new String(authKey, StandardCharsets.ISO_8859_1);
     }
 
-    /** 26 random decimal digits, retained for compatibility with older sessions. */
+    /** Random decimal digits, retained for compatibility with older callers. */
     @NonNull
     public static String randomDigits(int length) {
+        if (length < 0) {
+            throw new IllegalArgumentException("length must not be negative");
+        }
         SecureRandom rnd = new SecureRandom();
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
@@ -394,40 +426,147 @@ public final class WireCrypto {
 
     // ------------------------------------------------------------------ codecs
 
+    /** Standard padded base64, implemented locally to keep JVM tests Android-free. */
     @NonNull
     public static String base64Encode(@NonNull byte[] data) {
-        return Base64.encodeToString(data, Base64.NO_WRAP);
+        StringBuilder out = new StringBuilder(((data.length + 2) / 3) * 4);
+        int i = 0;
+        while (i + 3 <= data.length) {
+            int a = data[i++] & 0xff;
+            int b = data[i++] & 0xff;
+            int c = data[i++] & 0xff;
+            out.append(BASE64_ALPHABET[a >>> 2]);
+            out.append(BASE64_ALPHABET[((a & 3) << 4) | (b >>> 4)]);
+            out.append(BASE64_ALPHABET[((b & 15) << 2) | (c >>> 6)]);
+            out.append(BASE64_ALPHABET[c & 63]);
+        }
+        int remaining = data.length - i;
+        if (remaining == 1) {
+            int a = data[i] & 0xff;
+            out.append(BASE64_ALPHABET[a >>> 2]);
+            out.append(BASE64_ALPHABET[(a & 3) << 4]);
+            out.append("==");
+        } else if (remaining == 2) {
+            int a = data[i++] & 0xff;
+            int b = data[i] & 0xff;
+            out.append(BASE64_ALPHABET[a >>> 2]);
+            out.append(BASE64_ALPHABET[((a & 3) << 4) | (b >>> 4)]);
+            out.append(BASE64_ALPHABET[(b & 15) << 2]);
+            out.append('=');
+        }
+        return out.toString();
     }
 
-    /** Lenient base64 decode: manual alphabet filtering first (zero regex). */
+    /**
+     * Strict standard/base64url decoder. It rejects whitespace, arbitrary
+     * punctuation, mixed alphabets, misplaced padding, impossible lengths,
+     * and nonzero unused bits instead of silently filtering the input.
+     */
     @Nullable
-    public static byte[] decodeBase64Lenient(@Nullable String s) {
-        if (s == null) {
+    public static byte[] decodeBase64Strict(@Nullable String s) {
+        if (s == null || s.isEmpty()) {
             return null;
         }
-        StringBuilder clean = new StringBuilder(s.length() + 4);
-        for (int i = 0; i < s.length(); i++) {
+        int length = s.length();
+        int firstPadding = -1;
+        int padding = 0;
+        boolean standardAlphabet = false;
+        boolean urlAlphabet = false;
+        for (int i = 0; i < length; i++) {
             char c = s.charAt(i);
-            if (c == '-') {
-                clean.append('+');
-            } else if (c == '_') {
-                clean.append('/');
-            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-                    || c == '+' || c == '/' || c == '=') {
-                clean.append(c);
+            if (c == '=') {
+                if (firstPadding < 0) {
+                    firstPadding = i;
+                }
+                padding++;
+            } else {
+                if (firstPadding >= 0 || base64Value(c) < 0) {
+                    return null;
+                }
+                if (c == '-' || c == '_') {
+                    urlAlphabet = true;
+                } else if (c == '+' || c == '/') {
+                    standardAlphabet = true;
+                }
             }
         }
-        if (clean.length() == 0) {
+        int dataLength = firstPadding >= 0 ? firstPadding : length;
+        if (standardAlphabet && urlAlphabet) {
             return null;
         }
-        while ((clean.length() & 3) != 0) {
-            clean.append('=');
-        }
-        try {
-            return Base64.decode(clean.toString(), Base64.DEFAULT);
-        } catch (Exception e) {
+        if (firstPadding >= 0) {
+            if (padding > 2 || firstPadding != length - padding || (length & 3) != 0) {
+                return null;
+            }
+            int remainder = dataLength & 3;
+            if ((remainder == 2 && padding != 2) || (remainder == 3 && padding != 1)
+                    || remainder == 0 || remainder == 1) {
+                return null;
+            }
+        } else if ((dataLength & 3) == 1) {
             return null;
         }
+        int remainder = dataLength & 3;
+        if (remainder == 2) {
+            if ((base64Value(s.charAt(dataLength - 1)) & 15) != 0) {
+                return null;
+            }
+        } else if (remainder == 3) {
+            if ((base64Value(s.charAt(dataLength - 1)) & 3) != 0) {
+                return null;
+            }
+        }
+        int outputLength = (dataLength / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+        byte[] out = new byte[outputLength];
+        int src = 0;
+        int dst = 0;
+        while (src + 4 <= dataLength) {
+            int a = base64Value(s.charAt(src++));
+            int b = base64Value(s.charAt(src++));
+            int c = base64Value(s.charAt(src++));
+            int d = base64Value(s.charAt(src++));
+            out[dst++] = (byte) ((a << 2) | (b >>> 4));
+            out[dst++] = (byte) ((b << 4) | (c >>> 2));
+            out[dst++] = (byte) ((c << 6) | d);
+        }
+        if (remainder == 2) {
+            int a = base64Value(s.charAt(src++));
+            int b = base64Value(s.charAt(src));
+            out[dst] = (byte) ((a << 2) | (b >>> 4));
+        } else if (remainder == 3) {
+            int a = base64Value(s.charAt(src++));
+            int b = base64Value(s.charAt(src++));
+            int c = base64Value(s.charAt(src));
+            out[dst++] = (byte) ((a << 2) | (b >>> 4));
+            out[dst] = (byte) ((b << 4) | (c >>> 2));
+        }
+        return out;
+    }
+
+    /** @deprecated Use {@link #decodeBase64Strict(String)}; no lenient filtering. */
+    @Deprecated
+    @Nullable
+    public static byte[] decodeBase64Lenient(@Nullable String s) {
+        return decodeBase64Strict(s);
+    }
+
+    private static int base64Value(char c) {
+        if (c >= 'A' && c <= 'Z') {
+            return c - 'A';
+        }
+        if (c >= 'a' && c <= 'z') {
+            return c - 'a' + 26;
+        }
+        if (c >= '0' && c <= '9') {
+            return c - '0' + 52;
+        }
+        if (c == '+' || c == '-') {
+            return 62;
+        }
+        if (c == '/' || c == '_') {
+            return 63;
+        }
+        return -1;
     }
 
     @Nullable
@@ -462,10 +601,6 @@ public final class WireCrypto {
             return c - 'A' + 10;
         }
         return -1;
-    }
-
-    private static boolean startsWith(String s, String prefix) {
-        return s.length() >= prefix.length() && s.regionMatches(0, prefix, 0, prefix.length());
     }
 
     @NonNull

@@ -1,10 +1,10 @@
 package org.telegram.messenger.shadservice.config;
 
 /**
- * Static configuration for the Shad service layer.
- * Values are protocol facts only (see ARCHITECTURE_AUDIT.md section 6a):
- * DC discovery endpoint, wire api_version "6", and the client identity string
- * that was device-proven during the 2.1.2 login.
+ * Static configuration for the candidate Shad v6 service layer.
+ * The discovery endpoint and client identity come from public Shad web
+ * protocol references. They have not been live-verified by this checkout;
+ * do not treat these constants as proof of a successful server login.
  */
 public final class ShadServiceConfig {
 
@@ -15,8 +15,8 @@ public final class ShadServiceConfig {
     public static final String API_VERSION = "6";
 
     /**
-     * Client identity sent inside every request. "Main/4.4.26/Web" is the
-     * identity string with which login succeeded on device (2.1.2).
+     * Client identity sent inside every request. This is the public web
+     * reference profile; Android device-profile verification is still pending.
      */
     public static final String DEFAULT_CLIENT_IDENTITY = "Main/4.4.26/Web";
 
@@ -33,7 +33,7 @@ public final class ShadServiceConfig {
     /** RSA size used by the maintained Shad client implementation. */
     public static final int RSA_KEY_SIZE_BITS = 2048;
 
-    /** Web-compatible registerDevice profile from the verified protocol reference. */
+    /** Web-compatible registerDevice profile from public protocol references. */
     public static final String DEVICE_MODEL = "Chrome";
     public static final String SYSTEM_VERSION = "Linux";
     public static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -43,7 +43,7 @@ public final class ShadServiceConfig {
     public static final int READ_TIMEOUT_MS = 30000;
     public static final long DISCOVERY_CACHE_MS = 30L * 60L * 1000L;
 
-    /** Client identity object sent inside every request (device-proven shape). */
+    /** Client identity object sent inside every request (reference shape). */
     public static final String CLIENT_APP_NAME = "Main";
     public static final String CLIENT_APP_VERSION = "4.4.26";
     public static final String CLIENT_PLATFORM = "Web";
