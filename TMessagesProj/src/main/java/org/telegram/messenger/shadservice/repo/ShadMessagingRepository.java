@@ -531,23 +531,30 @@ public final class ShadMessagingRepository {
 
     private static boolean explicitZeroCount(@NonNull JSONObject data) {
         String[] keys = {"count", "total"};
+        boolean sawZero = false;
         for (String key : keys) {
             if (!data.has(key)) {
                 continue;
             }
             Object value = data.opt(key);
-            if (value instanceof Number) {
-                return ((Number) value).longValue() == 0;
-            }
-            if (value instanceof String) {
-                try {
-                    return Long.parseLong(((String) value).trim()) == 0;
-                } catch (Exception ignored) {
+            final long number;
+            try {
+                if (value instanceof Number) {
+                    number = ((Number) value).longValue();
+                } else if (value instanceof String) {
+                    number = Long.parseLong(((String) value).trim());
+                } else {
                     return false;
                 }
+            } catch (Exception ignored) {
+                return false;
             }
+            if (number != 0) {
+                return false;
+            }
+            sawZero = true;
         }
-        return false;
+        return sawZero;
     }
 
     private static boolean continueField(@NonNull JSONObject object) throws ShadException {
@@ -572,7 +579,13 @@ public final class ShadMessagingRepository {
             return (Boolean) value;
         }
         if (value instanceof Number) {
-            return ((Number) value).intValue() != 0;
+            double number = ((Number) value).doubleValue();
+            if (number == 0.0) {
+                return false;
+            }
+            if (number == 1.0) {
+                return true;
+            }
         }
         if (value instanceof String) {
             String text = ((String) value).trim();
@@ -593,14 +606,21 @@ public final class ShadMessagingRepository {
             return null;
         }
         Object value = object.opt(key);
+        final String text;
         if (value instanceof String) {
-            String text = (String) value;
-            return text.isEmpty() ? null : text;
+            text = (String) value;
+        } else if (value instanceof Number) {
+            text = String.valueOf(value);
+        } else {
+            throw ShadException.protocol("invalid pagination cursor: " + key);
         }
-        if (value instanceof Number) {
-            return String.valueOf(value);
+        if (text.isEmpty()) {
+            return null;
         }
-        throw ShadException.protocol("invalid pagination cursor: " + key);
+        if (text.length() > 256 || containsWhitespace(text)) {
+            throw ShadException.protocol("invalid pagination cursor: " + key);
+        }
+        return text;
     }
 
     @NonNull

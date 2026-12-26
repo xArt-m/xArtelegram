@@ -40,6 +40,12 @@ public final class AppContact {
 
     @Nullable
     public static AppContact fromJson(@Nullable JSONObject data, @Nullable String accountId) {
+        if (data != null && accountId != null) {
+            String payloadAccount = AppUser.str(data, "account_id", "accountId");
+            if (payloadAccount != null && !accountId.equals(payloadAccount)) {
+                return null;
+            }
+        }
         JSONObject u = AppUser.unwrapUser(data);
         if (u == null) {
             return null;

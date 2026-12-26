@@ -55,6 +55,12 @@ public final class AppConversation {
         if (data == null) {
             return null;
         }
+        if (accountId != null) {
+            String payloadAccount = AppUser.str(data, "account_id", "accountId");
+            if (payloadAccount != null && !accountId.equals(payloadAccount)) {
+                return null;
+            }
+        }
         AppConversation c = new AppConversation();
         c.accountId = accountId;
         JSONObject user = data.optJSONObject("user");

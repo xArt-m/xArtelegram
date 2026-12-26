@@ -8,6 +8,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 import org.telegram.messenger.shadservice.errors.ShadException;
 import org.telegram.messenger.shadservice.model.AppConversation;
+import org.telegram.messenger.shadservice.model.AppMessage;
 import org.telegram.messenger.shadservice.model.AppMessagePage;
 import org.telegram.messenger.shadservice.session.ShadSession;
 import org.telegram.messenger.shadservice.transport.ShadTransport;
@@ -240,5 +241,26 @@ public class ShadMessagingRepositoryTest {
         assertEquals(null, AppConversation.fromJson(json(
                 "{\"object_guid\":\"g0-owner\",\"group\":{\"group_guid\":\"g0-other\"}}"),
                 "u0-owner"));
+    }
+
+    @Test
+    public void conversationRejectsExplicitCrossAccountPayload() throws Exception {
+        assertEquals(null, AppConversation.fromJson(json(
+                "{\"account_id\":\"u0-other\",\"object_guid\":\"g0-owner\"}"), "u0-owner"));
+    }
+
+    @Test
+    public void pageRejectsMissingMessageIdentity() {
+        AppMessage message = new AppMessage();
+        message.accountId = "u0-owner";
+        message.chatGuid = "g0-owner";
+        List<AppMessage> messages = new ArrayList<>();
+        messages.add(message);
+        try {
+            new AppMessagePage("u0-owner", "g0-owner", messages, null, false);
+            fail("page with missing message ID accepted");
+        } catch (IllegalArgumentException expected) {
+            // Expected: a page must contain real, unique message identities.
+        }
     }
 }
