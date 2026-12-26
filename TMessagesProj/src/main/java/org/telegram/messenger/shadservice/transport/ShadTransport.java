@@ -117,6 +117,11 @@ public class ShadTransport {
             } catch (Exception postError) {
                 lastError = asShadException(postError);
                 ShadDiagnostics.logError("dc-discovery-post", postError);
+                if (lastError.kind != ShadException.FailureKind.NETWORK) {
+                    // A definitive protocol/server response is not a network
+                    // failure and must not be retried as though it were one.
+                    throw lastError;
+                }
                 if (attempt + 1 < ShadServiceConfig.DISCOVERY_MAX_ATTEMPTS) {
                     sleepBackoff(attempt);
                 }
@@ -186,9 +191,16 @@ public class ShadTransport {
     @NonNull
     static List<String> parseDiscovery(@NonNull JSONObject root) throws ShadException {
         checkPlainStatus(root, "getDCs");
+        // Discovery has appeared both as {status, data:{...}} and as a
+        // plain {status, default_api_urls:[...]} envelope.  Keep the explicit
+        // status check above, but do not reject the latter shape merely because
+        // it has no nested data object.
         JSONObject data = root.optJSONObject("data");
         if (data == null) {
-            throw ShadException.protocol("getDCs response has no data object");
+            if (root.has("data")) {
+                throw ShadException.protocol("getDCs data must be an object");
+            }
+            data = root;
         }
         JSONObject apiMap = data.optJSONObject("API");
         if (apiMap == null) {
@@ -198,7 +210,7 @@ public class ShadTransport {
         addResolvedHost(out, data.opt("default_api"), apiMap);
         addResolvedHosts(out, data.opt("default_apis"), apiMap);
         addHosts(out, data.optJSONArray("default_api_urls"));
-        addHosts(out, data.optJSONArray("apis"));
+        addResolvedHosts(out, data.opt("apis"), apiMap);
         if (apiMap != null) {
             Iterator<String> keys = apiMap.keys();
             while (keys.hasNext()) {
@@ -212,7 +224,7 @@ public class ShadTransport {
     }
 
     private static void addResolvedHosts(@NonNull List<String> out, @Nullable Object value,
-                                         @Nullable JSONObject apiMap) {
+                                         @Nullable JSONObject apiMap) throws ShadException {
         if (value instanceof JSONArray) {
             JSONArray array = (JSONArray) value;
             for (int i = 0; i < array.length(); i++) {
@@ -224,15 +236,31 @@ public class ShadTransport {
     }
 
     private static void addResolvedHost(@NonNull List<String> out, @Nullable Object value,
-                                        @Nullable JSONObject apiMap) {
+                                        @Nullable JSONObject apiMap) throws ShadException {
         if (value == null || value == JSONObject.NULL) {
             return;
         }
-        if (apiMap != null && value instanceof String && apiMap.has((String) value)) {
-            addHost(out, apiMap.opt((String) value));
-        } else {
-            addHost(out, value);
+        if (apiMap != null) {
+            // DC codes can be JSON strings or numbers.  Never pass the code
+            // itself to addHost: only the mapped HTTPS endpoint is a host.
+            String code = null;
+            if (value instanceof String) {
+                code = (String) value;
+            } else if (value instanceof Number) {
+                code = String.valueOf(value);
+            }
+            if (code != null && apiMap.has(code)) {
+                addHost(out, apiMap.opt(code));
+                return;
+            }
+            // A scalar which is not a usable HTTPS hostname is a DC code, not
+            // a host.  Silently dropping it and using another API entry would
+            // select a server the server did not designate as default.
+            if (code != null && normalizeHost(String.valueOf(value)) == null) {
+                throw ShadException.protocol("unresolved DC code in getDCs response: " + code);
+            }
         }
+        addHost(out, value);
     }
 
     private static void addHost(@NonNull List<String> out, @Nullable Object value) {
@@ -446,7 +474,12 @@ public class ShadTransport {
                 }
             }
         } else if (hosts.isEmpty()) {
-            hosts.add(allHosts.get(0));
+            // An auth/mutating call may use the first host only before any
+            // host has been selected.  If a previously healthy host vanished
+            // from Discovery, do not silently turn this into a host failover.
+            if (selected == null) {
+                hosts.add(allHosts.get(0));
+            }
         }
         return hosts;
     }
@@ -662,9 +695,9 @@ public class ShadTransport {
                     throw new ShadException(ShadException.FailureKind.INVALID_AUTH,
                             "http " + code, code, null);
                 }
-                if (code == 408 || code == 429 || code >= 500) {
-                    throw ShadException.network("http " + code, null);
-                }
+                // An HTTP response is a server result, not a socket/network
+                // failure.  In particular, do not make a read RPC fail over
+                // merely because one DC returned 500/408/429.
                 throw new ShadException(ShadException.FailureKind.SERVER,
                         "http " + code, code, null);
             }

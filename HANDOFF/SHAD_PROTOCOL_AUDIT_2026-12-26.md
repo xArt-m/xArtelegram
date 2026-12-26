@@ -3,10 +3,12 @@
 ## Status
 
 This branch contains an executable, candidate Shad v6 service layer. It is **not
-live-verified** and is not yet connected to the stock application startup. No
-Shad host was contacted by this session, no phone/code/session credential was
-used, and no server login, session restoration, message, media, reaction, or
-APK installation result is claimed.
+live-verified** and is not yet connected to the stock application startup or
+MTProto runtime. A dedicated Shad login fragment is exposed from the intro
+screen; the stock `LoginActivity`, `LaunchActivity`, and `ConnectionsManager`
+paths remain unchanged. No valid Shad host response was obtained in this
+session, no phone/code/session credential was used, and no server login, session
+restoration, message, media, reaction, or APK installation result is claimed.
 
 The previous `8da34de` commit and this working tree must not be described as a
 completed X.Art Shad client until the real-device gates below pass.
@@ -62,6 +64,21 @@ protocol evidence to reconcile, not proof of a live response:
   a live synchronization loop are not complete.
 - Models accept the observed nested user/group/channel/bot shapes and the
   `abs_object`/`chat` metadata shape. `file_inline` identities are preserved.
+- `IntroActivity` has a separate `Continue with xA Sh` action. It opens
+  `ShadLoginFragment`, which implements phone, passkey, and verification-code
+  steps using only `AuthRepository` and `ShadAccountService`. It does not use
+  `LoginActivity`, TLRPC auth objects, or `ConnectionsManager`, and does not
+  fabricate Telegram authorization responses. Login attempts and credentials
+  remain in memory only.
+- `ShadAccountFragment` shows the persisted Shad account state and an explicit
+  retry action when sign-in succeeded but `registerDevice` was interrupted by a
+  network error. It is a status/retry screen, not a claim that messaging sync
+  or the stock Telegram UI has started.
+- Discovery accepts root-level direct URL envelopes as well as nested `data`.
+  Numeric/string DC codes must resolve through the `API` map; an unresolved
+  scalar code is a protocol error instead of a guessed host. HTTP error
+  responses are server results, not socket failures, and are not retried as
+  network failover. Auth and mutating RPCs do not replay on another host.
 
 ## Unresolved protocol differences
 
@@ -88,9 +105,18 @@ protocol evidence to reconcile, not proof of a live response:
 - `git diff --check`: passed at the time of this audit.
 - Added offline JUnit sources for passphrase, auth transform, temporary
   session shape, auth shape, pending-registration state, Discovery response
-  shapes, and sticky/bounded host ordering. They have not been executed locally
-  because this sandbox has no Android SDK/JDK toolchain; CI is the build gate,
-  not a live protocol test.
+  shapes, sticky/bounded host ordering, and socket-free failover/replay rules.
+  They have not been executed locally because this sandbox has no Android
+  SDK/JDK toolchain; CI is the build gate, not a live protocol test.
+- `javalang` parsed the transport, both new UI fragments, `IntroActivity`, and
+  `ShadTransportTest`; `git diff --check` passed after the edits. These are
+  syntax/diff checks, not Java type-checking or an Android build.
+- CI run `51993717348` for commit `7d92eaf` finished as `failure` in job
+  `160757660558`; the offline-test step completed but `Fail if Shad tests
+  failed` failed and APK steps were skipped. The job-log and artifact download
+  endpoints returned TLS/EOF in this sandbox, so the exact failing assertion
+  was not observed. That run predates the local `INVALID_INPUT` test correction
+  and the later UI/transport edits; it is not a result for the current tree.
 
 ## Required real-device/network gates (unrun)
 

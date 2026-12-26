@@ -66,6 +66,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.shadservice.ui.ShadLoginFragment;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
@@ -387,6 +388,26 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
             presentFragment(new LoginActivity().setIntroView(frameContainerView, startMessagingButton), true);
             destroyed = true;
+        });
+
+        // Keep the stock Telegram entry point unchanged.  This separate action
+        // explicitly selects the Shad backend and uses the real AuthRepository.
+        TextView shadLoginButton = new TextView(context);
+        shadLoginButton.setText("Continue with xA Sh");
+        shadLoginButton.setGravity(Gravity.CENTER);
+        shadLoginButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+        shadLoginButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        shadLoginButton.setPadding(dp(16), 0, dp(16), 0);
+        shadLoginButton.setContentDescription("Continue with xA Sh");
+        frameContainerView.addView(shadLoginButton, LayoutHelper.createFrame(
+                LayoutHelper.WRAP_CONTENT, 40, Gravity.TOP | Gravity.RIGHT, 0, 16, 16, 16));
+        shadLoginButton.setOnClickListener(view -> {
+            if (startPressed) {
+                return;
+            }
+            // Keep IntroActivity in the stack.  Removing it would invoke its
+            // stock Telegram cleanup while the user is using the Shad flow.
+            presentFragment(new ShadLoginFragment());
         });
 
         bottomPages = new BottomPagesView(context, viewPager, 6);

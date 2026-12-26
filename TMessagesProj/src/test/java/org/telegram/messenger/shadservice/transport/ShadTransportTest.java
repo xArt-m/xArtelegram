@@ -9,10 +9,15 @@ import org.json.JSONObject;
 import org.junit.Test;
 import org.telegram.messenger.shadservice.crypto.WireCrypto;
 import org.telegram.messenger.shadservice.errors.ShadException;
+import org.telegram.messenger.shadservice.session.ShadSession;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Response-envelope tests use no sockets and no Android runtime. */
 public class ShadTransportTest {
@@ -27,6 +32,63 @@ public class ShadTransportTest {
         String dataEnc = WireCrypto.base64Encode(WireCrypto.aesEncrypt(
                 inner.toString().getBytes(StandardCharsets.UTF_8), passphrase()));
         return new JSONObject().put("data_enc", dataEnc);
+    }
+
+    /** A socket-free transport double; no Android or network runtime is needed. */
+    private static final class ScriptedTransport extends ShadTransport {
+        private final List<String> hosts;
+        private final Set<String> failingHosts;
+        private final List<String> calls = new ArrayList<>();
+
+        ScriptedTransport(List<String> hosts, String... failingHosts) {
+            this.hosts = hosts;
+            this.failingHosts = new HashSet<>(Arrays.asList(failingHosts));
+        }
+
+        @Override
+        public List<String> candidateHosts() {
+            return hosts;
+        }
+
+        @Override
+        public JSONObject postJson(String host, JSONObject outer) throws ShadException {
+            calls.add(host);
+            if (failingHosts.contains(host)) {
+                throw ShadException.network("simulated socket failure", null);
+            }
+            try {
+                return new JSONObject().put("status", "OK").put("status_det", "OK");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    private static final class DiscoveryTransport extends ShadTransport {
+        private int discoveryCalls;
+
+        @Override
+        public JSONObject getBaseInfo() {
+            return new JSONObject();
+        }
+
+        @Override
+        public JSONObject postJson(String host, JSONObject outer) throws ShadException {
+            if ("shgetdcmess.iranlms.ir".equals(host)) {
+                discoveryCalls++;
+                throw ShadException.network("simulated discovery failure", null);
+            }
+            throw new AssertionError("unexpected destination: " + host);
+        }
+    }
+
+    private static ShadSession session() throws Exception {
+        KeyPair keyPair = WireCrypto.generateRsaKeyPair2048();
+        String pem = "-----BEGIN PRIVATE KEY-----\n"
+                + WireCrypto.base64Encode(keyPair.getPrivate().getEncoded())
+                + "\n-----END PRIVATE KEY-----\n";
+        return new ShadSession("user-guid", "989123456789", "test-agent", pem,
+                AUTH.getBytes(StandardCharsets.ISO_8859_1), "device-hash", true);
     }
 
     @Test
@@ -153,7 +215,7 @@ public class ShadTransportTest {
                     "{\"status\":\"ERROR\",\"status_det\":\"INVALID_INPUT\",\"data\":{}}"));
             fail("unsuccessful discovery response accepted");
         } catch (ShadException expected) {
-            assertEquals(ShadException.FailureKind.SERVER, expected.kind);
+            assertEquals(ShadException.FailureKind.INVALID_INPUT, expected.kind);
         }
         try {
             ShadTransport.parseDiscovery(new JSONObject(
@@ -172,8 +234,80 @@ public class ShadTransportTest {
                 ShadTransport.hostsForRequest(discovered, "shadmessenger102.iranlms.ir", false));
         assertEquals(Arrays.asList("shadmessenger102.iranlms.ir", "shadmessenger101.iranlms.ir"),
                 ShadTransport.hostsForRequest(discovered, "shadmessenger102.iranlms.ir", true));
+        assertTrue(ShadTransport.hostsForRequest(discovered, "not-discovered.invalid", false).isEmpty());
+        assertTrue(ShadTransport.hostsForRequest(discovered, "shadmessenger103.iranlms.ir", false).isEmpty());
         assertEquals(Arrays.asList("shadmessenger101.iranlms.ir"),
-                ShadTransport.hostsForRequest(discovered, "not-discovered.invalid", false));
+                ShadTransport.hostsForRequest(discovered, null, false));
+    }
+
+    @Test
+    public void discoverySupportsRootUrlsAndNumericDcCodes() throws Exception {
+        JSONObject rootUrls = new JSONObject("{\"status\":\"OK\",\"status_det\":\"OK\","
+                + "\"default_api_urls\":[\"https://shadmessenger125.iranlms.ir\"]}");
+        assertEquals(Arrays.asList("shadmessenger125.iranlms.ir"),
+                ShadTransport.parseDiscovery(rootUrls));
+
+        JSONObject numericCodes = new JSONObject("{\"status\":\"OK\",\"data\":{"
+                + "\"API\":{\"1\":\"https://shadmessenger101.iranlms.ir\","
+                + "\"2\":\"https://shadmessenger102.iranlms.ir\"},"
+                + "\"default_api\":2,\"default_apis\":[1]}}");
+        assertEquals(Arrays.asList(
+                "shadmessenger102.iranlms.ir",
+                "shadmessenger101.iranlms.ir"), ShadTransport.parseDiscovery(numericCodes));
+
+        JSONObject unresolvedCode = new JSONObject("{\"status\":\"OK\",\"data\":{"
+                + "\"API\":{\"1\":\"https://shadmessenger101.iranlms.ir\"},"
+                + "\"default_api\":2}}");
+        try {
+            ShadTransport.parseDiscovery(unresolvedCode);
+            fail("unresolved default DC code was accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.PROTOCOL, expected.kind);
+        }
+    }
+
+    @Test
+    public void discoveryRetriesOnlyBoundedNetworkAttempts() throws Exception {
+        DiscoveryTransport transport = new DiscoveryTransport();
+        try {
+            transport.candidateHosts();
+            fail("discovery without hosts was accepted");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.NETWORK, expected.kind);
+        }
+        assertEquals(2, transport.discoveryCalls);
+    }
+
+    @Test
+    public void readRpcMayFailOverButMutatingRpcDoesNotReplay() throws Exception {
+        List<String> hosts = Arrays.asList(
+                "shadmessenger101.iranlms.ir", "shadmessenger102.iranlms.ir");
+        ScriptedTransport read = new ScriptedTransport(hosts, hosts.get(0));
+        read.request("getChats", new JSONObject(), session());
+        assertEquals(Arrays.asList(hosts.get(0), hosts.get(1)), read.calls);
+
+        ScriptedTransport mutation = new ScriptedTransport(hosts, hosts.get(0));
+        try {
+            mutation.request("sendMessage", new JSONObject(), session());
+            fail("mutating RPC was replayed on another host");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.NETWORK, expected.kind);
+        }
+        assertEquals(Arrays.asList(hosts.get(0)), mutation.calls);
+    }
+
+    @Test
+    public void authHandshakeDoesNotFailOverAfterNetworkError() throws Exception {
+        List<String> hosts = Arrays.asList(
+                "shadmessenger101.iranlms.ir", "shadmessenger102.iranlms.ir");
+        ScriptedTransport auth = new ScriptedTransport(hosts, hosts.get(0));
+        try {
+            auth.handshakeRequest("signIn", new JSONObject(), AUTH);
+            fail("auth handshake was replayed on another host");
+        } catch (ShadException expected) {
+            assertEquals(ShadException.FailureKind.NETWORK, expected.kind);
+        }
+        assertEquals(Arrays.asList(hosts.get(0)), auth.calls);
     }
 
     @Test
