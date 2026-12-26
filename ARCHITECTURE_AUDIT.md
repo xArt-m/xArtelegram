@@ -178,3 +178,45 @@ checklist supplied per phase. Nothing will be declared verified without that evi
 - **Calls:** no Shad calling API in references → VoIP UI disabled (Phase 9), declared.
 - **Push:** no Shad push channel known → polling notifications only; Android background
   limits declared honestly (SPEC §17).
+
+---
+
+## Appendix A — Audit evidence (reproducible)
+
+All findings above were produced in this workspace; rerun to verify:
+
+```bash
+# Entry/navigation (Phase 1)
+grep -n "class LaunchActivity" TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+grep -n "MAX_ACCOUNT_COUNT" TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+grep -n "compileSdk\|minSdk" TMessagesProj/build.gradle
+
+# Native network audit (Phase 2, condition 3)
+find TMessagesProj/jni -maxdepth 1 -type d | sort
+grep -c "native " TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java   # 40
+grep -n "native_init\|native_setProxySettings" TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+grep -rln "socket(\|connect(" TMessagesProj/jni --include="*.cpp" --include="*.c" --include="*.h"
+
+# Call-site census (Phase 2)
+grep -rn "sendRequest(\|sendRequestTyped(\|sendRequestSync(" TMessagesProj/src/main/java/org/telegram --include="*.java" | grep -v "tgnet/ConnectionsManager.java" | wc -l   # 1461
+grep -rln "ConnectionsManager.getInstance" TMessagesProj/src/main/java/org/telegram --include="*.java" | wc -l   # 295
+grep -rln "org.telegram.tgnet.TLRPC" TMessagesProj/src/main/java/org/telegram/ui --include="*.java" | wc -l   # 650
+
+# Feature paths (Phase 2)
+grep -n "processUpdates" TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+grep -n "public void sendMessage(" TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+grep -n "TL_contacts_importContacts\|TL_contacts_getContacts" TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
+grep -n "sendReaction" TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+grep -n "CREATE TABLE" TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java | head
+
+# Backup verification (condition 2) — run 2026-12-24 session
+git ls-remote origin 'refs/tags/backup/*'
+# f72a94acbaa498021c75a3866c03aeafe6a4c8b9  refs/tags/backup/pre-rebuild-v2.1.3
+# 3248b00b0247991d2da51790e2d4bdc9bd870295  refs/tags/backup/pre-rebuild-v2.1.3^{}
+git rev-list -n1 backup/pre-rebuild-v2.1.3        # 3248b00b0247991d2da51790e2d4bdc9bd870295
+git merge-base --is-ancestor 3248b00 HEAD          # OK (exit 0): history intact, nothing deleted
+```
+
+File locations: Phase 1 report = `ARCHITECTURE_AUDIT.md` (this file, repo root);
+Phase 2 map = `PHASE2_DEPENDENCY_MAP.md` (repo root). Backup tag → `3248b00` (xA Sh 2.1.3/205);
+restore with `git checkout backup/pre-rebuild-v2.1.3` or `git reset --hard backup/pre-rebuild-v2.1.3`.
