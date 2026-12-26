@@ -5,10 +5,14 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Application-level message model. Known Shad shapes are read from a direct
- * message, a {@code message} wrapper, or a {@code message_update} wrapper;
- * no arbitrary deep search is used to invent identity fields.
+ * message, {@code message}, {@code message_update}, {@code updated_message},
+ * or {@code data} envelopes; no arbitrary deep search is used to invent
+ * identity fields.
  *
  * <p>{@code rawJson} preserves the original payload. Missing optional fields
  * stay empty/null/-1; callers must validate required identity before use.</p>
@@ -37,14 +41,12 @@ public final class AppMessage {
         if (data == null) {
             return null;
         }
-        JSONObject update = data.optJSONObject("message_update");
-        JSONObject inner = data.optJSONObject("message");
-        if (inner == null && update != null) {
-            inner = update.optJSONObject("message");
+        if (!AppUser.accountMatches(data, accountId)) {
+            return null;
         }
-        JSONObject[] sources = inner != null
-                ? new JSONObject[]{data, inner, update}
-                : new JSONObject[]{data, update};
+        List<JSONObject> sourceList = new ArrayList<>();
+        collectMessageSources(data, sourceList, 0);
+        JSONObject[] sources = sourceList.toArray(new JSONObject[0]);
         if (!consistentIdentity(sources, "message_id")
                 || !consistentIdentity(sources, "object_guid")
                 || !consistentIdentity(sources, "author_object_guid")
@@ -76,6 +78,22 @@ public final class AppMessage {
         }
         m.attachment = AppAttachment.fromJson(file);
         return m;
+    }
+
+    /** Collect only known message envelopes, preserving outer-field precedence. */
+    private static void collectMessageSources(@Nullable JSONObject object,
+                                               @NonNull List<JSONObject> sources, int depth) {
+        if (object == null || depth > 8) {
+            return;
+        }
+        sources.add(object);
+        String[] wrappers = {"message", "message_update", "updated_message", "data", "last_message"};
+        for (String key : wrappers) {
+            JSONObject nested = object.optJSONObject(key);
+            if (nested != null) {
+                collectMessageSources(nested, sources, depth + 1);
+            }
+        }
     }
 
     private static boolean consistentIdentity(@NonNull JSONObject[] sources, @NonNull String key) {

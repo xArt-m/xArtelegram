@@ -57,22 +57,67 @@ public final class AppUser {
             return null;
         }
         JSONObject cur = data;
-        JSONObject next;
-        if ((next = cur.optJSONObject("user")) != null) {
-            cur = next;
-        }
-        JSONObject contact = cur.optJSONObject("contact");
-        if (contact != null) {
-            next = contact.optJSONObject("user");
-            cur = next != null ? next : contact;
-        }
-        if ((next = cur.optJSONObject("data")) != null) {
-            cur = next;
-            if ((next = cur.optJSONObject("user")) != null) {
-                cur = next;
+        // The reference checks data first, then user, then contact.user. A
+        // bounded loop also handles combinations such as data.contact.user,
+        // which a single-pass unwrap misses.
+        for (int depth = 0; depth < 8; depth++) {
+            JSONObject next = cur.optJSONObject("data");
+            if (next == null) {
+                next = cur.optJSONObject("user");
             }
+            if (next == null) {
+                JSONObject contact = cur.optJSONObject("contact");
+                if (contact != null) {
+                    next = contact.optJSONObject("user");
+                    if (next == null) {
+                        next = contact;
+                    }
+                }
+            }
+            if (next == null) {
+                break;
+            }
+            cur = next;
         }
         return cur;
+    }
+
+    /**
+     * Check explicit account markers in every known model envelope. Unknown
+     * fields are not searched, but known wrappers are checked recursively so
+     * an outer account id cannot hide a conflicting nested one.
+     */
+    static boolean accountMatches(@Nullable JSONObject data, @Nullable String accountId) {
+        if (data == null || accountId == null) {
+            return true;
+        }
+        return accountMatches(data, accountId, 0);
+    }
+
+    private static boolean accountMatches(@Nullable JSONObject object, @NonNull String accountId,
+                                          int depth) {
+        if (object == null) {
+            return true;
+        }
+        // Fail closed on pathological nesting instead of silently skipping a
+        // wrapper that might contain an explicit cross-account marker.
+        if (depth > 8) {
+            return false;
+        }
+        String payloadAccount = str(object, "account_id", "accountId");
+        if (payloadAccount != null && !accountId.equals(payloadAccount)) {
+            return false;
+        }
+        String[] wrappers = {"data", "user", "contact", "group", "channel", "bot",
+                "abs_object", "chat", "message", "message_update", "updated_message",
+                "last_message"};
+        for (String key : wrappers) {
+            JSONObject nested = object.optJSONObject(key);
+            if (nested != null && !accountMatches(nested, accountId, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Nullable

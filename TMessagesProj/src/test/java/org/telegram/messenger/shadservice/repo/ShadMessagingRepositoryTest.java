@@ -7,6 +7,7 @@ import static org.junit.Assert.fail;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.telegram.messenger.shadservice.errors.ShadException;
+import org.telegram.messenger.shadservice.model.AppContact;
 import org.telegram.messenger.shadservice.model.AppConversation;
 import org.telegram.messenger.shadservice.model.AppMessage;
 import org.telegram.messenger.shadservice.model.AppMessagePage;
@@ -247,6 +248,46 @@ public class ShadMessagingRepositoryTest {
     public void conversationRejectsExplicitCrossAccountPayload() throws Exception {
         assertEquals(null, AppConversation.fromJson(json(
                 "{\"account_id\":\"u0-other\",\"object_guid\":\"g0-owner\"}"), "u0-owner"));
+    }
+
+    @Test
+    public void messagePageAcceptsSingularUpdatedMessageWrapper() throws Exception {
+        FakeTransport fake = new FakeTransport(json(
+                "{\"data\":{\"updated_messages\":[{\"updated_message\":{"
+                        + "\"message_id\":\"7\",\"object_guid\":\"g0-owner\",\"text\":\"x\"}}]}}"));
+        AppMessagePage page = new ShadMessagingRepository(fake).getMessagesPage(
+                "u0-owner", session("u0-owner"), "g0-owner", null, 20);
+        assertEquals(1, page.messages.size());
+        assertEquals("7", page.messages.get(0).messageId);
+        assertEquals("x", page.messages.get(0).text);
+        assertEquals("g0-owner", page.messages.get(0).chatGuid);
+        assertEquals(null, AppMessage.fromJson(json(
+                "{\"updated_message\":{\"account_id\":\"u0-other\",\"message_id\":\"7\"}}"),
+                "u0-owner"));
+    }
+
+    @Test
+    public void contactUnwrapsNestedEnvelopeAndChecksNestedAccount() throws Exception {
+        AppContact contact = AppContact.fromJson(json(
+                "{\"data\":{\"contact\":{\"user\":{\"user_guid\":\"u0-peer\","
+                        + "\"first_name\":\"A\"}}}}"), "u0-owner");
+        assertEquals("u0-peer", contact.userGuid);
+        assertEquals("A", contact.firstName);
+        assertEquals(null, AppContact.fromJson(json(
+                "{\"data\":{\"account_id\":\"u0-other\",\"contact\":{\"user\":{"
+                        + "\"user_guid\":\"u0-peer\"}}}}"), "u0-owner"));
+    }
+
+    @Test
+    public void conversationUnwrapsDataEnvelopeAndChecksNestedAccount() throws Exception {
+        AppConversation conversation = AppConversation.fromJson(json(
+                "{\"data\":{\"object_guid\":\"g0-owner\",\"abs_object\":"
+                        + "{\"type\":\"Group\",\"title\":\"Group\"}}}"), "u0-owner");
+        assertEquals("g0-owner", conversation.objectGuid);
+        assertEquals("Group", conversation.displayTitle());
+        assertEquals(null, AppConversation.fromJson(json(
+                "{\"data\":{\"account_id\":\"u0-other\",\"object_guid\":\"g0-owner\"}}"),
+                "u0-owner"));
     }
 
     @Test

@@ -55,9 +55,13 @@ public final class AppConversation {
         if (data == null) {
             return null;
         }
-        if (accountId != null) {
-            String payloadAccount = AppUser.str(data, "account_id", "accountId");
-            if (payloadAccount != null && !accountId.equals(payloadAccount)) {
+        if (!AppUser.accountMatches(data, accountId)) {
+            return null;
+        }
+        JSONObject innerData = data.optJSONObject("data");
+        if (innerData != null) {
+            data = mergeData(data, innerData);
+            if (data == null) {
                 return null;
             }
         }
@@ -211,6 +215,27 @@ public final class AppConversation {
             c.lastMessage = lm;
         }
         return c;
+    }
+
+    /** Merge the reference data envelope without letting inner fields override outer ones. */
+    @Nullable
+    private static JSONObject mergeData(@NonNull JSONObject outer, @NonNull JSONObject inner) {
+        JSONObject merged = new JSONObject();
+        try {
+            java.util.Iterator<String> keys = inner.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                merged.put(key, inner.opt(key));
+            }
+            keys = outer.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                merged.put(key, outer.opt(key));
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return merged;
     }
 
     @Nullable
