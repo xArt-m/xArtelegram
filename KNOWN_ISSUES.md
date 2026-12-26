@@ -28,3 +28,20 @@
 6. **Stories/Calls/Contacts/Premium/Stars** UI entry points remain in the upstream source
    (reachable only through legacy Telegram paths), but they are removed from primary
    navigation. Full source removal is a follow-up cleanup.
+
+7. **Login UI (fixed 2026-12-26, needs device verification).** Phases 4b/4c had
+   replaced the stock Telegram `LoginActivity` with the hand-built
+   `shadservice/ui/ShadLoginFragment` in 9 UI entry points. Those entry points are
+   back on `LoginActivity`, whose Shad state machine (phone -> optional passkey ->
+   code, via `ShadAuth`) is the intended flow. `ShadLoginFragment` is now dead code
+   (not presented); removing the file is a separate low-risk step. See
+   `HANDOFF/LOGIN_UI_RESTORE.md`.
+8. **MTProto guard made unconditional.** It previously only blocked MTProto when a
+   Shad account already existed, so a FRESH INSTALL could fire real Telegram
+   requests from the login screen. Now every request on the shell account is
+   completed locally with `TL_error 400 SHAD_SHELL_NO_MTPROTO`.
+9. **Five Telegram-account-only entry points still open the Shad login screen**
+   (`BillingController` Stars, `ActionIntroActivity` change-phone, `DialogsActivity`
+   email suggestion, `LaunchActivity.openEmailSettings`, `PrivacySettingsActivity`
+   change-email). They are NOT on the first-run/login path. Next step: disable them
+   with a clear message instead of presenting a login screen.

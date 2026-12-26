@@ -270,7 +270,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
                     passcodeSaveIntentAccount = intentAccount;
                     passcodeSaveIntentState = state;
 
-                    org.telegram.ui.ActionBar.BaseFragment fragment = new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
+                    org.telegram.ui.ActionBar.BaseFragment fragment = new LoginActivity();
                     if (AndroidUtilities.isTablet()) {
                         layersActionBarLayout.addFragmentToStack(fragment);
                     } else {

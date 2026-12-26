@@ -431,13 +431,12 @@ public class ConnectionsManager extends BaseController {
         // Other accounts keep stock behaviour untouched.
         if (currentAccount == 0) {
             try {
-                boolean hasShadAccount = org.telegram.messenger.shadservice.service.ShadAccountService
-                        .getInstance(ApplicationLoader.applicationContext).hasAccounts();
-                if (!hasShadAccount) {
-                    org.telegram.messenger.shad.ShadAccountManager shadAccounts =
-                            org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext);
-                    hasShadAccount = shadAccounts != null && !shadAccounts.isEmpty();
-                }
+                // xA Sh (login-UI restore, 2026-12-26): this guard used to depend on
+                // "a Shad account already exists". On a FRESH INSTALL there is none,
+                // so the stock login screen could fire real MTProto requests to
+                // Telegram before the first Shad login — a hidden Telegram path.
+                // This build has no Telegram backend at all: block unconditionally.
+                final boolean hasShadAccount = true;
                 if (hasShadAccount) {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("xA Sh: blocked MTProto request on shell account: " + object);

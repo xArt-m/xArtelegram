@@ -1140,9 +1140,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private BaseFragment getClientNotActivatedFragment() {
-        // xA Sh rebuild: Shad authentication only. The stock Telegram login
-        // screen is never presented in the Shad application.
-        return new org.telegram.messenger.shadservice.ui.ShadLoginFragment();
+        // xA Sh: the ORIGINAL Telegram login UI, driven by the Shad backend
+        // state machine inside LoginActivity (phone -> optional passkey -> code).
+        // Requests are Shad IranLMS RPCs (ShadAuth), never MTProto.
+        return new LoginActivity();
     }
 
     public FireworksOverlay getFireworksOverlay() {
