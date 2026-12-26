@@ -205,7 +205,7 @@ public class ShadTransport {
         try {
             URL url = new URL(text.contains("://") ? text : "https://" + text);
             if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null
-                    || url.getQuery() != null || url.getFragment() != null) {
+                    || url.getQuery() != null || url.getRef() != null) {
                 return null;
             }
             String path = url.getPath();
