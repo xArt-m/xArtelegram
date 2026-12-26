@@ -475,6 +475,6 @@ public final class ShadWireCrypto {
             v[i] = new java.math.BigInteger(1, r.readBytes(len));
         }
         return KeyFactory.getInstance("RSA").generatePrivate(
-                new java.security.spec.RSAPrivateKeySpec(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
+                new java.security.spec.RSAPrivateCrtKeySpec(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
     }
 }
