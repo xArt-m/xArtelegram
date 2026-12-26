@@ -5,13 +5,15 @@ Per the agreed rule, the change map for every subsequent phase will be presented
 before touching files. No synthetic TLRPC, no mock backend, no fake success anywhere
 in the rebuild: every rendered item will come from real Shad responses.
 
-**Network fact (user-confirmed):** Shad operates on the Iranian domestic network;
-its DCs answer only Iranian IPs / Iranian servers. Consequences:
-- The app must connect **directly** (no device proxy/VPN consultation) — correct on an Iranian network.
-- It explains why this sandbox (non-Iranian egress) gets `curl 000` from `iranlms.ir`:
-  live verification is possible only from an Iranian IP — i.e., the user's device.
-- If the user is outside Iran, an Iranian egress path is a *network* requirement,
-  not an app Telegram-proxy dependency. Errors will be typed NETWORK + diagnostics.
+**Network hypothesis (user-reported, NOT yet verified — treat as hypothesis):**
+Shad may operate on the Iranian domestic network and answer only Iranian IPs /
+Iranian servers. This must be tested on a real device with real in-Iran internet
+before being treated as fact. Consequences if true: direct connection (no device
+proxy/VPN consultation) is correct in-Iran; this sandbox (non-Iranian egress)
+getting `curl 000` would be a *reachability* result, and must never be confused
+with protocol failure. Conversely, a protocol/auth failure reported by the server
+is real evidence regardless of geography. Live verification therefore happens
+only on the user's device; until then every network claim stays labelled.
 
 ---
 
