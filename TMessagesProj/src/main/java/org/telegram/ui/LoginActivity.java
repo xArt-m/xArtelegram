@@ -348,7 +348,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @ActivityMode
     private int activityMode = MODE_LOGIN;
-    private org.telegram.messenger.shad.ShadSession shadSession; // xA Sh login state
+    private org.telegram.messenger.shadservice.auth.AuthRepository.LoginAttempt shadAttempt; // xA Sh rebuild login state
 
     private String cancelDeletionPhone;
     private Bundle cancelDeletionParams;
@@ -1676,11 +1676,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         return activityMode == MODE_LOGIN;
     }
 
-    private void shadFinishLogin(org.telegram.messenger.shad.ShadSession session) {
+    private void shadFinishLogin(org.telegram.messenger.shadservice.session.ShadSession session) {
         try {
-            org.telegram.messenger.shad.ShadAccount account = org.telegram.messenger.shad.ShadAccountManager.getInstance(ApplicationLoader.applicationContext).addAccount(session);
-            org.telegram.messenger.shad.ShadUpdates.getInstance().start(account);
-            org.telegram.messenger.xart.ShadUnifiedAdapter.getInstance(ApplicationLoader.applicationContext).seedAllAsync();
+            org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(ApplicationLoader.applicationContext).addAccount(session);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -1698,52 +1696,42 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         if (code != null) {
             bundle.putString("code", code);
         }
-        try {
-            if (shadSession != null && shadSession.passKeyHint != null && !shadSession.passKeyHint.isEmpty()) {
-                TL_account.Password pwd = new TL_account.Password();
-                pwd.hint = shadSession.passKeyHint;
-                SerializedData data = new SerializedData(pwd.getObjectSize());
-                pwd.serializeToStream(data);
-                bundle.putString("password", Utilities.bytesToHex(data.toByteArray()));
-            }
-        } catch (Exception ignore) {
-        }
         return bundle;
     }
 
-    private String shadErrorText(org.telegram.messenger.shad.ShadConfig.ShadException err) {
+    private String shadErrorText(org.telegram.messenger.shadservice.errors.ShadException err) {
         if (err == null) {
             return getString("ErrorOccurred", R.string.ErrorOccurred);
         }
         String st = err.serverStatus != null ? err.serverStatus : "";
         String msg = err.getMessage() != null ? err.getMessage() : "";
         String all = (st + " " + msg).toUpperCase();
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK) {
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.NETWORK) {
             return getString("XArtShadNetworkError", R.string.XArtShadNetworkError);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_EXPIRED
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.CODE_EXPIRED
                 || all.contains("CODEISEXPIRED") || all.contains("CODE_EXPIRED")) {
             return getString("CodeExpired", R.string.CodeExpired);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_IS_INVALID
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.CODE_INVALID
                 || all.contains("CODEISINVALID") || all.contains("CODE_IS_INVALID")) {
             return getString("XArtShadInvalidCode", R.string.XArtShadInvalidCode);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.INVALID_PASSKEY
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.PASSKEY_REQUIRED
                 || all.contains("INVALID_PASSKEY") || all.contains("INVALID_PASSWORD")) {
             return getString("XArtShadInvalidPasskey", R.string.XArtShadInvalidPasskey);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.INVALID_INPUT
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.INVALID_INPUT
                 || all.contains("INVALID_INPUT")) {
             return getString("XArtShadInvalidInput", R.string.XArtShadInvalidInput);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+        if (all.contains("FLOOD")) {
             return getString("FloodWait", R.string.FloodWait);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER) {
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.SERVER) {
             return getString("XArtShadServerError", R.string.XArtShadServerError);
         }
-        if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL_MISMATCH) {
+        if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.PROTOCOL) {
             // msg carries only safe diagnostics (field names, lengths,
             // algorithm/outcome names, status strings) — never secrets.
             return getString("XArtShadProtocolError", R.string.XArtShadProtocolError) + "\n(" + msg + ")";
@@ -1756,7 +1744,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         TLRPC.TL_auth_sentCodeTypeSms sms = new TLRPC.TL_auth_sentCodeTypeSms();
         sms.length = 6;
         sent.type = sms;
-        sent.phone_code_hash = shadSession != null && shadSession.phoneCodeHash != null ? shadSession.phoneCodeHash : "";
+        sent.phone_code_hash = shadAttempt != null && shadAttempt.phoneCodeHash != null ? shadAttempt.phoneCodeHash : "";
         sent.timeout = 60;
         return sent;
     }
@@ -3320,26 +3308,25 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 needShowProgress(-1);
                 final String shadPhone = phone;
                 new Thread(() -> {
-                    org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                    org.telegram.messenger.shadservice.errors.ShadException failure = null;
+                    org.telegram.messenger.shadservice.auth.AuthRepository.CodeResult codeResult = null;
                     try {
-                        if (shadSession == null) {
-                            shadSession = org.telegram.messenger.shad.ShadSession.create("acc_" + System.currentTimeMillis());
-                        }
-                        org.telegram.messenger.shad.ShadAuth.requestCode(ApplicationLoader.applicationContext, shadSession, shadPhone);
-                    } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                        codeResult = org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(ApplicationLoader.applicationContext).authRepository().requestCode(shadPhone, null);
+                    } catch (org.telegram.messenger.shadservice.errors.ShadException e) {
                         failure = e;
                     }
-                    final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                    final org.telegram.messenger.shadservice.errors.ShadException err = failure;
+                    final org.telegram.messenger.shadservice.auth.AuthRepository.CodeResult result = codeResult;
                     AndroidUtilities.runOnUIThread(() -> {
                         nextPressed = false;
                         needHideProgress(false);
-                        if (err == null) {
-                            fillNextCodeParams(params, shadFabricateSentCode());
-                        } else if (org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
+                        if (result != null && result.needsPasskey) {
+                            shadAttempt = result.attempt;
                             Bundle bundle = shadPasswordBundle(shadPhone, null, null);
                             setPage(VIEW_PASSWORD, true, bundle, false);
-                        } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+                        } else if (err == null && result != null) {
+                            shadAttempt = result.attempt;
+                            fillNextCodeParams(params, shadFabricateSentCode());
                         } else {
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), shadErrorText(err));
                         }
@@ -5366,7 +5353,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
 
         private void shadSignIn(String code) {
-            if (shadSession == null) {
+            if (shadAttempt == null) {
                 needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred));
                 return;
             }
@@ -5378,44 +5365,37 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             tryShowProgress(-1, true);
             showDoneButton(true, true);
             new Thread(() -> {
-                org.telegram.messenger.shad.ShadSession result = null;
-                org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                org.telegram.messenger.shadservice.session.ShadSession result = null;
+                org.telegram.messenger.shadservice.errors.ShadException failure = null;
                 try {
-                    result = org.telegram.messenger.shad.ShadAuth.signIn(ApplicationLoader.applicationContext, shadSession, code);
-                } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                    result = org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(ApplicationLoader.applicationContext).authRepository().signIn(shadAttempt, code);
+                } catch (org.telegram.messenger.shadservice.errors.ShadException e) {
                     failure = e;
                 }
-                final org.telegram.messenger.shad.ShadSession res = result;
-                final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                final org.telegram.messenger.shadservice.session.ShadSession res = result;
+                final org.telegram.messenger.shadservice.errors.ShadException err = failure;
                 AndroidUtilities.runOnUIThread(() -> {
                     tryHideProgress(false, true);
                     codeFieldContainer.isFocusSuppressed = false;
-                    if (err == null && res != null && res.authenticated) {
+                    if (err == null && res != null) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         destroyTimer();
                         destroyCodeTimer();
                         animateSuccess(() -> shadFinishLogin(res));
-                    } else if (err == null && res != null) {
+                    } else if (err != null && err.serverStatus != null && (err.serverStatus.contains("PassKey") || err.serverStatus.contains("PASSWORD_NEEDED"))) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         destroyTimer();
                         destroyCodeTimer();
                         Bundle bundle = shadPasswordBundle(requestPhone, phoneHash, code);
                         animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
-                    } else if (err != null && org.telegram.messenger.shad.ShadAuth.isTwoStepRequired(err)) {
-                        nextPressed = false;
-                        showDoneButton(false, true);
-                        destroyTimer();
-                        destroyCodeTimer();
-                        Bundle bundle = shadPasswordBundle(requestPhone, phoneHash, code);
-                        animateSuccess(() -> setPage(VIEW_PASSWORD, true, bundle, false));
-                    } else if (err != null && err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+                    } else if (err != null && err.serverStatus != null && err.serverStatus.contains("FLOOD")) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
                     } else if (err != null && ("CodeIsExpired".equals(err.serverStatus)
-                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_EXPIRED)) {
+                            || err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.CODE_EXPIRED)) {
                         nextPressed = false;
                         showDoneButton(false, true);
                         for (int a = 0; a < codeFieldContainer.codeField.length; a++) {
@@ -5424,8 +5404,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         codeFieldContainer.isFocusSuppressed = false;
                         codeFieldContainer.codeField[0].requestFocus();
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
-                    } else if (err != null && (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.CODE_IS_INVALID
-                            || (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.PROTOCOL
+                    } else if (err != null && (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.CODE_INVALID
+                            || (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.PROTOCOL
                             && !"INVALID_INPUT".equals(err.serverStatus)))) {
                         nextPressed = false;
                         showDoneButton(false, true);
@@ -6004,24 +5984,32 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 onPasscodeError(false);
                 return;
             }
-            if (shadSession == null) {
+            if (shadAttempt == null) {
                 needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("ErrorOccurred", R.string.ErrorOccurred));
                 return;
             }
             nextPressed = true;
             needShowProgress(0);
             new Thread(() -> {
-                org.telegram.messenger.shad.ShadConfig.ShadException failure = null;
+                org.telegram.messenger.shadservice.errors.ShadException failure = null;
+                org.telegram.messenger.shadservice.auth.AuthRepository.CodeResult codeResult = null;
                 try {
-                    org.telegram.messenger.shad.ShadAuth.twoStepVerify(ApplicationLoader.applicationContext, shadSession, password);
-                } catch (org.telegram.messenger.shad.ShadConfig.ShadException e) {
+                    codeResult = org.telegram.messenger.shadservice.service.ShadAccountService.getInstance(ApplicationLoader.applicationContext).authRepository().requestCode(requestPhone, password);
+                    if (codeResult != null && codeResult.needsPasskey) {
+                        failure = new org.telegram.messenger.shadservice.errors.ShadException(org.telegram.messenger.shadservice.errors.ShadException.FailureKind.PASSKEY_REQUIRED, "invalid passkey");
+                    }
+                } catch (org.telegram.messenger.shadservice.errors.ShadException e) {
                     failure = e;
                 }
-                final org.telegram.messenger.shad.ShadConfig.ShadException err = failure;
+                final org.telegram.messenger.shadservice.errors.ShadException err = failure;
+                final org.telegram.messenger.shadservice.auth.AuthRepository.CodeResult result = codeResult;
                 AndroidUtilities.runOnUIThread(() -> {
                     nextPressed = false;
                     needHideProgress(false);
                     if (err == null) {
+                        if (result != null) {
+                            shadAttempt = result.attempt;
+                        }
                         Bundle params = new Bundle();
                         if (requestPhone != null) {
                             params.putString("phoneFormated", requestPhone);
@@ -6029,10 +6017,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             params.putString("ephone", requestPhone);
                         }
                         fillNextCodeParams(params, shadFabricateSentCode());
-                    } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.RATE_LIMIT) {
+                    } else if (err.serverStatus != null && err.serverStatus.contains("FLOOD")) {
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
-                    } else if (err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.NETWORK
-                            || err.kind == org.telegram.messenger.shad.ShadConfig.FailureKind.SERVER
+                    } else if (err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.NETWORK
+                            || err.kind == org.telegram.messenger.shadservice.errors.ShadException.FailureKind.SERVER
                             || "INVALID_INPUT".equals(err.serverStatus)) {
                         needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), shadErrorText(err));
                     } else {
