@@ -41,6 +41,20 @@ public final class ShadTransport {
 
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
 
+    @NonNull
+    private static JSONObject clientMeta() {
+        JSONObject client = new JSONObject();
+        try {
+            client.put("app_name", ShadServiceConfig.CLIENT_APP_NAME);
+            client.put("app_version", ShadServiceConfig.CLIENT_APP_VERSION);
+            client.put("platform", ShadServiceConfig.CLIENT_PLATFORM);
+            client.put("package", ShadServiceConfig.CLIENT_PACKAGE);
+            client.put("lang_code", ShadServiceConfig.CLIENT_LANG_CODE);
+        } catch (Exception ignored) {
+        }
+        return client;
+    }
+
     private volatile List<String> discoveredHosts;
     private volatile long discoveredAtMs;
 
@@ -171,16 +185,21 @@ public final class ShadTransport {
         for (String host : candidateHosts()) {
             try {
                 JSONObject inner = new JSONObject();
-                inner.put("client", session.userAgent);
+                inner.put("client", clientMeta());
                 inner.put("method", method);
                 inner.put("input", input);
                 byte[] dataEnc = WireCrypto.aesEncrypt(
                         inner.toString().getBytes(StandardCharsets.UTF_8), passphrase);
+                String dataEncB64 = WireCrypto.base64Encode(dataEnc);
                 JSONObject outer = new JSONObject();
                 outer.put("api_version", ShadServiceConfig.API_VERSION);
-                outer.put("data_enc", WireCrypto.base64Encode(dataEnc));
+                outer.put("auth", WireCrypto.transformV6(
+                        WireCrypto.authBytesToString(session.getAuthKey())));
+                outer.put("data_enc", dataEncB64);
+                // Signature is over the base64 STRING bytes (device-proven).
                 outer.put("sign", WireCrypto.base64Encode(
-                        WireCrypto.rsaSignSha256(dataEnc, key)));
+                        WireCrypto.rsaSignSha256(
+                                dataEncB64.getBytes(StandardCharsets.UTF_8), key)));
                 JSONObject respOuter = postJson(host, outer);
                 JSONObject respInner = unwrap(respOuter, passphrase, method);
                 ShadDiagnostics.log("rpc", "method=" + method + " host=" + host + " result=ok");
@@ -192,6 +211,56 @@ public final class ShadTransport {
                     continue;
                 }
                 throw e;
+            }
+        }
+        if (lastNet != null) {
+            throw lastNet;
+        }
+        throw ShadException.network("no candidate hosts", null);
+    }
+
+    /**
+     * Pre-authentication request (sendCode/signIn): temporary-session
+     * envelope {@code {api_version, tmp_session, data_enc}} with NO signature,
+     * encrypted with the passphrase derived from the 32-char tmp session.
+     * Response is decrypted with the same passphrase. Host rotation on
+     * network failures only, same as authenticated requests.
+     */
+    @NonNull
+    public JSONObject handshakeRequest(@NonNull String method, @NonNull JSONObject input,
+                                       @NonNull String tmpSession) throws ShadException {
+        String passphrase;
+        try {
+            passphrase = WireCrypto.derivePassphrase(
+                    tmpSession.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw ShadException.protocol("bad tmp session");
+        }
+        ShadException lastNet = null;
+        for (String host : candidateHosts()) {
+            try {
+                JSONObject inner = new JSONObject();
+                inner.put("client", clientMeta());
+                inner.put("method", method);
+                inner.put("input", input);
+                byte[] dataEnc = WireCrypto.aesEncrypt(
+                        inner.toString().getBytes(StandardCharsets.UTF_8), passphrase);
+                JSONObject outer = new JSONObject();
+                outer.put("api_version", ShadServiceConfig.API_VERSION);
+                outer.put("tmp_session", tmpSession);
+                outer.put("data_enc", WireCrypto.base64Encode(dataEnc));
+                JSONObject respOuter = postJson(host, outer);
+                JSONObject respInner = unwrap(respOuter, passphrase, method);
+                ShadDiagnostics.log("handshake", "method=" + method + " host=" + host + " result=ok");
+                return respInner;
+            } catch (ShadException e) {
+                if (e.kind == ShadException.FailureKind.NETWORK) {
+                    lastNet = e;
+                    continue;
+                }
+                throw e;
+            } catch (Exception e) {
+                throw ShadException.protocol("handshake build failed: " + e.getClass().getSimpleName());
             }
         }
         if (lastNet != null) {
