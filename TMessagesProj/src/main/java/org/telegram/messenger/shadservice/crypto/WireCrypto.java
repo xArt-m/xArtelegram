@@ -14,6 +14,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
@@ -301,6 +302,57 @@ public final class WireCrypto {
         sig.initSign(key);
         sig.update(data);
         return sig.sign();
+    }
+
+    /**
+     * v6 wire-auth transform (MAXRubika Cipher.decode_auth): per-character
+     * alphabet rotation applied to the 32-char auth string for the outer
+     * {@code auth} field of authenticated envelopes.
+     */
+    @NonNull
+    public static String transformV6(@NonNull String auth) {
+        StringBuilder sb = new StringBuilder(auth.length());
+        for (int i = 0; i < auth.length(); i++) {
+            char c = auth.charAt(i);
+            if (c >= 'a' && c <= 'z') {
+                sb.append((char) (((32 - (c - 'a')) % 26) + 'a'));
+            } else if (c >= 'A' && c <= 'Z') {
+                sb.append((char) (((29 - (c - 'A')) % 26) + 'A'));
+            } else if (c >= '0' && c <= '9') {
+                sb.append((char) (((13 - (c - '0')) % 10) + '0'));
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Random 32-lowercase-letter temporary session for pre-auth requests. */
+    @NonNull
+    public static String generateTmpSession() {
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder sb = new StringBuilder(32);
+        for (int i = 0; i < 32; i++) {
+            sb.append((char) ('a' + rnd.nextInt(26)));
+        }
+        return sb.toString();
+    }
+
+    /** Auth key bytes back to their 32-char string form (ISO-8859-1 is byte-exact). */
+    @NonNull
+    public static String authBytesToString(@NonNull byte[] authKey) {
+        return new String(authKey, StandardCharsets.ISO_8859_1);
+    }
+
+    /** 26 random decimal digits (registerDevice device_hash shape). */
+    @NonNull
+    public static String randomDigits(int length) {
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append((char) ('0' + rnd.nextInt(10)));
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------ codecs
