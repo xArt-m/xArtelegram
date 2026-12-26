@@ -554,7 +554,6 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         }
     }
 
-    @Nullable
     // ------------------------------------------------------- account ownership
 
     /**
@@ -599,6 +598,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         return base.isEmpty() ? badge : base + " · " + badge;
     }
 
+    @Nullable
     private TLRPC.User buildPeerUser(@NonNull ShadModels.ShadChat chat, long dialogId) {
         if (chat.type == 1 || chat.type == 2) {
             return null;
