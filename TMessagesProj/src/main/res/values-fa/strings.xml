@@ -6,4 +6,14 @@
     <string name="XArtShadInvalidPasskey">رمز دومرحله‌ای اشتباه است. لطفاً دوباره تلاش کنید.</string>
     <string name="XArtShadInvalidCode">کد واردشده نادرست است. لطفاً پیامک را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="XArtShadProtocolError">پاسخ سرور شاد قابل بررسی نبود (عدم تطابق پروتکل). ورود شما کامل نشد. لطفاً بعداً دوباره تلاش کنید.</string>
+    <string name="NoChats">به xA Sh خوش آمدید</string>
+    <string name="DidNotGetTheCodeInfo">اگر کد را با پیامک یا تماس دریافت نکردید، تنظیمات داده تلفن همراه و شماره خود را بررسی کنید:
+
+%1$s
+
+گزینه‌های دیگر شما تلاش با شماره دیگر یا تماس با پشتیبانی xA Sh است. روی «راهنما» بزنید تا جزئیات فنی برای ما ارسال شود.</string>
+    <string name="YourContacts">مخاطبین شما در شاد</string>
+    <string name="NotificationsPermissionAlertSubtitle">لطفاً به xA Sh اجازه ارسال اعلان بدهید تا با دوستانتان در ارتباط بمانید.</string>
+    <string name="ContactsPermissionAlert">**xA Sh** برای اتصال شما به دوستانتان در همه دستگاه‌ها به مخاطبین شما دسترسی نیاز دارد. مخاطبین شما به‌طور پیوسته با سرورهای ابری رمزنگاری‌شده شاد همگام می‌شوند.</string>
+    <string name="SentAppCodeTitle">پیام‌های شاد خود را بررسی کنید</string>
 </resources>

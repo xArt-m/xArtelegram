@@ -1,4 +1,4 @@
-# xA Sh 2.1.2 — Shad API documentation & capability matrix
+# xA Sh 2.1.3 — Shad API documentation & capability matrix
 
 xA Sh talks to the **Shad** messenger API directly (no Telegram MTProto).
 The protocol below was reconstructed by cross-checking several independent
@@ -204,3 +204,33 @@ authenticated request signature) — one bug broke the whole authenticated
 crypto path, while sendCode/signIn server acceptance (no private-key use)
 was unaffected. Fix: regex-free manual PEM parsing. Live login success
 still requires the device test of 2.1.2.
+
+## 2.1.3 — names, unified contacts, direct connections, branding
+
+- **Deleted Account fix:** `getChats`/`getContacts` paginate with
+  `{start_id}` + `has_continue`/`next_start_id` (MAXRubika contract);
+  previously a single empty-input page was fetched. Peer profiles are
+  cached persistently (accountId|guid) and enriched via `getUserInfo`
+  (DM) / `getGroupInfo` / `getChannelInfo` when list payloads omit names.
+  Empty display names can no longer reach the UI: real-identifier fallback
+  username -> phone -> short GUID. Fetch failures are logged, never
+  rendered as deleted accounts.
+- **Unified contacts:** per-account `getContacts` sync seeds contacts into
+  the one shared inbox (contact flag set; existing dialogs refreshed, not
+  duplicated). The stock MTProto ContactsActivity tab is NOT rewired and
+  remains empty in Shad mode — contacts surface through Chats/search.
+- **Direct-only transport:** every Shad HTTP call (API, DC discovery,
+  UploadFile/GetFile) uses `Proxy.NO_PROXY`; device proxy/VPN settings are
+  never consulted. (If a network itself blocks iranlms.ir, that is a
+  network-level restriction; the app reports it via typed NETWORK errors
+  and diagnostics instead of masking it.)
+- **Branding:** app label was already xA Sh; reachable login/contacts/
+  notification strings rebranded en+fa. Unreachable legacy strings
+  (payments/ads/gifts) were left untouched.
+- **Known remaining limitations:** (1) older-history pagination — synthetic
+  message IDs are assigned in insertion order, so prepending older pages
+  needs an ID-scheme migration, deliberately not done blind; the seeded
+  latest page (30 msgs/chat) is available. (2) Incoming media download/
+  playback still needs a FileLoader-level intercept design + device
+  verification; outgoing upload works through ShadMedia. (3) All 2.1.3
+  behavior above is compile-verified only until the next device test.

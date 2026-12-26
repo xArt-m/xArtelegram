@@ -38,6 +38,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -249,7 +250,7 @@ public final class ShadMedia {
             throws ShadConfig.ShadException {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn = (HttpURLConnection) new URL(urlStr).openConnection(Proxy.NO_PROXY);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
@@ -347,7 +348,7 @@ public final class ShadMedia {
             throws ShadConfig.ShadException {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(uploadUrl).openConnection();
+            conn = (HttpURLConnection) new URL(uploadUrl).openConnection(Proxy.NO_PROXY);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);

@@ -43,6 +43,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -228,7 +229,7 @@ public final class ShadClient {
         List<String> out = new ArrayList<>();
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL("https://shgetdcmess.iranlms.ir/").openConnection();
+            conn = (HttpURLConnection) new URL("https://shgetdcmess.iranlms.ir/").openConnection(Proxy.NO_PROXY);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
@@ -381,7 +382,7 @@ public final class ShadClient {
     private static HttpResult postOnce(@NonNull String url, @NonNull byte[] body) throws IOException {
         String currentUrl = url;
         for (int redirects = 0; ; redirects++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection(Proxy.NO_PROXY);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);

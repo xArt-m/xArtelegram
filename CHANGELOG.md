@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.3 (205)
+- Login works on device (2.1.2). This release fixes the "Deleted Account"
+  display bug, unifies contacts, and removes Telegram dependence/branding
+  from reachable UI paths:
+- Names/profiles: getChats/getContacts now follow server pagination
+  ({start_id}/has_continue/next_start_id, MAXRubika contract) instead of a
+  single empty page. DM/group/channel display data is enriched from the
+  persisted profile cache and, when still missing, from getUserInfo /
+  getGroupInfo / getChannelInfo. Display names never fall back to empty
+  (real identifiers only: username -> phone -> short GUID); a failed
+  profile fetch is logged and is never shown as a deleted account.
+- Contacts: per-account getContacts sync seeds every contact into the one
+  shared inbox (existing conversations refreshed with the contact flag,
+  never duplicated; sync failures leave state untouched).
+- Direct connections only: all Shad HTTP (API, DC discovery, media
+  upload/download) now uses Proxy.NO_PROXY — no device/system proxy or
+  VPN is consulted for Shad traffic (MTProto shell guard from 2.1.0
+  remains: zero MTProto requests once a Shad account exists).
+- Branding: reachable login/contacts/notification strings now say xA Sh /
+  Shad (en + fa), including the previously untranslated fa login-help text.
+- Still NOT device-verified live: multi-account sync, contacts contents,
+  name enrichment against real server payloads (needs the next device
+  test). History pagination beyond the seeded page and incoming-media
+  download/playback remain documented limitations (see API_DOCUMENTATION).
+
 ## 2.1.2 (204)
 - Root-cause fix of the 2.1.1 device failure
   (``auth decryption failed; privParse=PatternSyntaxException``):

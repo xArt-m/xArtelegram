@@ -99,6 +99,9 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
     // Reactions made from other devices are UNKNOWN until reported by the server.
     private final Map<String, Set<String>> localReactions = new HashMap<>();
     private final Map<String, Long> lastTypingSentMs = new HashMap<>();
+    // Persisted peer profiles (accountId|guid -> {first,last,username,phone}):
+    // display names/phone survive restarts and list payloads that omit them.
+    private final Map<String, String[]> profileCache = new HashMap<>();
 
     public static synchronized ShadUnifiedAdapter getInstance(@NonNull Context context) {
         if (instance == null) {
@@ -157,6 +160,19 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                     msgCounters.put(k, ctrs.optInt(k, 0));
                 }
             }
+            JSONObject profiles = o.optJSONObject("profiles");
+            if (profiles != null) {
+                Iterator<String> it = profiles.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JSONObject pr = profiles.optJSONObject(k);
+                    if (pr != null) {
+                        profileCache.put(k, new String[]{
+                                pr.optString("f", ""), pr.optString("l", ""),
+                                pr.optString("u", ""), pr.optString("p", "")});
+                    }
+                }
+            }
             rebuildIndexes();
         } catch (Exception e) {
             FileLog.e(e);
@@ -207,6 +223,16 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                 ctrs.put(e.getKey(), e.getValue());
             }
             o.put("ctrs", ctrs);
+            JSONObject profiles = new JSONObject();
+            for (Map.Entry<String, String[]> e : profileCache.entrySet()) {
+                JSONObject pr = new JSONObject();
+                pr.put("f", e.getValue()[0]);
+                pr.put("l", e.getValue()[1]);
+                pr.put("u", e.getValue()[2]);
+                pr.put("p", e.getValue()[3]);
+                profiles.put(e.getKey(), pr);
+            }
+            o.put("profiles", profiles);
             prefs.edit().putString(KEY_STATE, o.toString()).apply();
         } catch (Exception e) {
             FileLog.e(e);
@@ -308,6 +334,14 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         }
         String first = me != null ? me.firstName : "";
         String last = me != null ? me.lastName : "";
+        if ((first == null || first.isEmpty()) && (last == null || last.isEmpty())) {
+            // Real-data fallback so the shell self never renders nameless.
+            first = me != null && me.phoneNumber != null && !me.phoneNumber.isEmpty()
+                    ? me.phoneNumber : account.session.phoneNumber;
+            if (first == null || first.isEmpty()) {
+                first = "xA Sh";
+            }
+        }
         user.first_name = first;
         user.last_name = last;
         user.username = me != null ? me.username : null;
@@ -353,6 +387,173 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
         return peer;
     }
 
+    private static String profileKey(@NonNull String accountId, @NonNull String guid) {
+        return accountId + "|" + guid;
+    }
+
+    private synchronized void rememberProfile(@NonNull String accountId, @NonNull String guid,
+                                              @NonNull String first, @NonNull String last,
+                                              @NonNull String username, @NonNull String phone) {
+        String key = profileKey(accountId, guid);
+        String[] prev = profileCache.get(key);
+        String[] next = new String[]{
+                !first.isEmpty() ? first : (prev != null ? prev[0] : ""),
+                !last.isEmpty() ? last : (prev != null ? prev[1] : ""),
+                !username.isEmpty() ? username : (prev != null ? prev[2] : ""),
+                !phone.isEmpty() ? phone : (prev != null ? prev[3] : "")};
+        if (prev == null || !java.util.Arrays.equals(prev, next)) {
+            profileCache.put(key, next);
+            persist();
+        }
+    }
+
+    /**
+     * Fill missing display data for a chat from the profile cache / server.
+     * Background seeding threads only. A profile-fetch failure is logged and
+     * is NEVER treated as a deleted account — buildPeerUser falls back to
+     * other real identifiers (username/phone/guid).
+     */
+    private void enrichChat(@NonNull ShadAccount account, @NonNull ShadModels.ShadChat chat) {
+        if (chat.chatGuid == null) {
+            return;
+        }
+        String accountId = account.getId();
+        if (chat.type == 0) {
+            synchronized (this) {
+                String[] cached = profileCache.get(profileKey(accountId, chat.chatGuid));
+                if (cached != null) {
+                    if (TextUtils.isEmpty(chat.title)) {
+                        chat.title = (cached[0] + " " + cached[1]).trim();
+                    }
+                    if (TextUtils.isEmpty(chat.username)) {
+                        chat.username = cached[2].isEmpty() ? null : cached[2];
+                    }
+                    if (TextUtils.isEmpty(chat.phone)) {
+                        chat.phone = cached[3].isEmpty() ? null : cached[3];
+                    }
+                }
+            }
+            if (TextUtils.isEmpty(chat.title) && TextUtils.isEmpty(chat.username)
+                    && TextUtils.isEmpty(chat.phone)) {
+                try {
+                    String peerGuid = !TextUtils.isEmpty(chat.peerUserGuid) ? chat.peerUserGuid : chat.chatGuid;
+                    ShadModels.ShadUser u = ShadMessaging.getUserInfo(account, peerGuid);
+                    if (u != null) {
+                        String name = ((u.firstName != null ? u.firstName : "") + " "
+                                + (u.lastName != null ? u.lastName : "")).trim();
+                        if (!name.isEmpty()) {
+                            chat.title = name;
+                        }
+                        if (TextUtils.isEmpty(chat.username)) {
+                            chat.username = u.username;
+                        }
+                        if (TextUtils.isEmpty(chat.phone)) {
+                            chat.phone = u.phoneNumber;
+                        }
+                        rememberProfile(accountId, chat.chatGuid,
+                                u.firstName != null ? u.firstName : "",
+                                u.lastName != null ? u.lastName : "",
+                                u.username != null ? u.username : "",
+                                u.phoneNumber != null ? u.phoneNumber : "");
+                    }
+                } catch (Exception e) {
+                    FileLog.e("shad profile fetch failed (not treated as deleted): " + e.getMessage());
+                }
+            } else if (!TextUtils.isEmpty(chat.title) || !TextUtils.isEmpty(chat.username)) {
+                rememberProfile(accountId, chat.chatGuid, chat.title != null ? chat.title : "", "",
+                        chat.username != null ? chat.username : "",
+                        chat.phone != null ? chat.phone : "");
+            }
+        } else if (chat.type == 1 && TextUtils.isEmpty(chat.title)) {
+            try {
+                ShadModels.ShadChat info = ShadMessaging.getGroupInfo(account, chat.chatGuid);
+                if (info != null && !TextUtils.isEmpty(info.title)) {
+                    chat.title = info.title;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        } else if (chat.type == 2 && TextUtils.isEmpty(chat.title)) {
+            try {
+                ShadModels.ShadChat info = ShadMessaging.getChannelInfo(account, chat.chatGuid);
+                if (info != null && !TextUtils.isEmpty(info.title)) {
+                    chat.title = info.title;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+    }
+
+    /**
+     * Unified contacts: fetch this account's Shad contacts and seed them
+     * into the single shared inbox. Existing conversations are refreshed
+     * (peer user incl. contact flag), new contacts appear as conversations.
+     * A sync failure is logged and leaves existing state untouched — no
+     * contact is ever dropped because of a transient fetch error.
+     */
+    private void syncContacts(@NonNull ShadAccount account) {
+        List<ShadModels.ShadUser> contacts;
+        try {
+            contacts = ShadMessaging.getContacts(account);
+        } catch (Exception e) {
+            FileLog.e("shad contacts sync failed: " + e.getMessage());
+            return;
+        }
+        for (ShadModels.ShadUser u : contacts) {
+            if (u == null || TextUtils.isEmpty(u.userGuid)) {
+                continue;
+            }
+            String first = u.firstName != null ? u.firstName : "";
+            String last = u.lastName != null ? u.lastName : "";
+            String name = (first + " " + last).trim();
+            rememberProfile(account.getId(), u.userGuid, first, last,
+                    u.username != null ? u.username : "",
+                    u.phoneNumber != null ? u.phoneNumber : "");
+            ShadModels.ShadChat existing;
+            synchronized (this) {
+                existing = chatCache.get(convKey(account.getId(), u.userGuid));
+            }
+            if (existing != null) {
+                try {
+                    existing.contact = true;
+                    if (TextUtils.isEmpty(existing.title) && !name.isEmpty()) {
+                        existing.title = name;
+                    }
+                    if (TextUtils.isEmpty(existing.username)) {
+                        existing.username = u.username;
+                    }
+                    if (TextUtils.isEmpty(existing.phone)) {
+                        existing.phone = u.phoneNumber;
+                    }
+                    long did = dialogIdFor(account.getId(), existing);
+                    TLRPC.User peer = buildPeerUser(existing, did);
+                    if (peer != null) {
+                        ArrayList<TLRPC.User> list = new ArrayList<>();
+                        list.add(peer);
+                        MessagesController.getInstance(SHELL_ACCOUNT).putUsers(list, false);
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+                continue;
+            }
+            ShadModels.ShadChat chat = new ShadModels.ShadChat();
+            chat.chatGuid = u.userGuid;
+            chat.peerUserGuid = u.userGuid;
+            chat.type = 0;
+            chat.title = name;
+            chat.username = u.username;
+            chat.phone = u.phoneNumber;
+            chat.contact = true;
+            try {
+                seedChat(account, chat, false);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+    }
+
     @Nullable
     private TLRPC.User buildPeerUser(@NonNull ShadModels.ShadChat chat, long dialogId) {
         if (chat.type == 1 || chat.type == 2) {
@@ -369,6 +570,24 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
             user.first_name = title;
             user.last_name = "";
         }
+        // Never leave an empty display name (the stock UI renders it as
+        // "Deleted Account"). Fall back through REAL identifiers only:
+        // username, then phone, then a short form of the peer GUID.
+        // A failed profile fetch must not look like a deleted account.
+        if (user.first_name == null || user.first_name.isEmpty()) {
+            if (!TextUtils.isEmpty(chat.username)) {
+                user.first_name = chat.username;
+            } else if (!TextUtils.isEmpty(chat.phone)) {
+                user.first_name = chat.phone;
+            } else if (!TextUtils.isEmpty(chat.chatGuid)) {
+                user.first_name = chat.chatGuid.length() > 8
+                        ? chat.chatGuid.substring(0, 8) : chat.chatGuid;
+            } else {
+                user.first_name = "User";
+            }
+        }
+        user.contact = chat.contact;
+        user.phone = chat.phone;
         user.username = chat.username;
         user.photo = new TLRPC.TL_userProfilePhotoEmpty();
         TLRPC.TL_userStatusOffline status = new TLRPC.TL_userStatusOffline();
@@ -505,12 +724,14 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                 FileLog.e(e);
             }
         }
+        syncContacts(account);
         synchronized (this) {
             seededAccounts.add(account.getId());
         }
     }
 
     private void seedChat(@NonNull ShadAccount account, @NonNull ShadModels.ShadChat chat, boolean fetchHistory) {
+        enrichChat(account, chat);
         long dialogId = dialogIdFor(account.getId(), chat);
         synchronized (this) {
             chatCache.put(convKey(account.getId(), chat.chatGuid), chat);
@@ -622,6 +843,7 @@ public final class ShadUnifiedAdapter implements ShadUpdates.Listener {
                 if (chat == null) {
                     continue;
                 }
+                enrichChat(account, chat);
                 long dialogId = dialogIdFor(accountId, chat);
                 ArrayList<TLRPC.Message> tlMessages = new ArrayList<>();
                 ArrayList<MessageObject> messageObjects = new ArrayList<>();

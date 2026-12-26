@@ -176,6 +176,8 @@ public final class ShadModels {
         public boolean muted;
         public boolean archived;       // legacy flag; archive state lives in ArchiveManager
         public String peerUserGuid;    // for private chats
+        public String phone;           // for private chats, when the server reports it
+        public boolean contact;        // true for chats created from the contacts list
 
         public static ShadChat fromJson(@Nullable JSONObject o) {
             ShadChat c = new ShadChat();
@@ -222,6 +224,10 @@ public final class ShadModels {
                 c.type = 0;
                 c.username = str(user, "username");
                 c.peerUserGuid = str(user, "user_guid");
+                c.phone = str(user, "phone", "phone_number");
+                if (c.phone != null && c.phone.isEmpty()) {
+                    c.phone = null;
+                }
                 c.avatarUrl = extractAvatarUrl(user.opt("avatar_thumbnail"));
             } else {
                 guid = str(raw, "object_guid", "chat_guid", "guid");

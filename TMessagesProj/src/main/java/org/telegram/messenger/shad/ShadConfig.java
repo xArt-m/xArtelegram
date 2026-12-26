@@ -22,7 +22,7 @@ public final class ShadConfig {
     public static final int API_VERSION = 6;
 
     /** Application version reported in diagnostics (not the wire client meta). */
-    public static final String APP_VERSION = "2.1.2";
+    public static final String APP_VERSION = "2.1.3";
 
     /**
      * Client meta profile sent inside every encrypted payload. Both inspected
@@ -76,6 +76,8 @@ public final class ShadConfig {
         public static final String SIGN_IN = "signIn";
         public static final String REGISTER_DEVICE = "registerDevice";
         public static final String GET_USER_INFO = "getUserInfo";
+        public static final String GET_GROUP_INFO = "getGroupInfo";
+        public static final String GET_CHANNEL_INFO = "getChannelInfo";
         public static final String UPDATE_PROFILE = "updateProfile";
         public static final String GET_CHATS = "getChats";
         public static final String GET_CHATS_UPDATES = "getChatsUpdates";

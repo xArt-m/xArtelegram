@@ -194,10 +194,115 @@ public final class ShadMessaging {
         ShadClient.request(ShadConfig.Method.SEND_CHAT_ACTIVITY, input, account.session);
     }
 
+    /**
+     * All chats with server pagination ({start_id} -> has_continue /
+     * next_start_id), the contract used by the maintained Shad clients
+     * (MAXRubika get_chats). A single empty-input page can miss chats
+     * beyond page 1 and may return stripped items; pages are followed
+     * (capped) and deduplicated by GUID.
+     */
     @NonNull
     public static List<ShadModels.ShadChat> getChats(@NonNull ShadAccount account) throws ShadConfig.ShadException {
-        JSONObject resp = ShadClient.request(ShadConfig.Method.GET_CHATS, new JSONObject(), account.session);
-        return ShadModels.chatsFromArray(ShadClient.findArray(resp, "chats"));
+        List<ShadModels.ShadChat> out = new ArrayList<>();
+        java.util.Set<String> seenGuids = new java.util.HashSet<>();
+        String startId = null;
+        for (int page = 0; page < 50; page++) {
+            JSONObject input = new JSONObject();
+            try {
+                input.put("start_id", startId != null ? startId : JSONObject.NULL);
+            } catch (Exception e) {
+                throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad params", null);
+            }
+            JSONObject resp = ShadClient.request(ShadConfig.Method.GET_CHATS, input, account.session);
+            JSONArray arr = ShadClient.findArray(resp, "chats");
+            int added = 0;
+            if (arr != null) {
+                for (ShadModels.ShadChat c : ShadModels.chatsFromArray(arr)) {
+                    if (c.chatGuid != null && seenGuids.add(c.chatGuid)) {
+                        out.add(c);
+                        added++;
+                    }
+                }
+            }
+            String hc = ShadAuth.deepFindString(resp, "has_continue");
+            String next = ShadAuth.deepFindString(resp, "next_start_id");
+            boolean more = "true".equalsIgnoreCase(hc == null ? "" : hc) || "1".equals(hc);
+            if (!more || next == null || next.isEmpty() || next.equals(startId) || added == 0) {
+                break;
+            }
+            startId = next;
+        }
+        return out;
+    }
+
+    /**
+     * All contacts with server pagination (getContacts {start_id} ->
+     * users[]/has_continue/next_start_id), per MAXRubika get_contacts.
+     * Deduplicated by user_guid. Any page failure propagates as a typed
+     * error so callers keep their previous state (nothing is dropped
+     * silently).
+     */
+    @NonNull
+    public static List<ShadModels.ShadUser> getContacts(@NonNull ShadAccount account) throws ShadConfig.ShadException {
+        List<ShadModels.ShadUser> out = new ArrayList<>();
+        java.util.Set<String> seenGuids = new java.util.HashSet<>();
+        String startId = null;
+        for (int page = 0; page < 50; page++) {
+            JSONObject input = new JSONObject();
+            try {
+                input.put("start_id", startId != null ? startId : JSONObject.NULL);
+            } catch (Exception e) {
+                throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad params", null);
+            }
+            JSONObject resp = ShadClient.request(ShadConfig.Method.GET_CONTACTS, input, account.session);
+            JSONArray arr = ShadClient.findArray(resp, "users");
+            int added = 0;
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    ShadModels.ShadUser u = ShadModels.ShadUser.fromJson(arr.optJSONObject(i));
+                    if (!TextUtils.isEmpty(u.userGuid) && seenGuids.add(u.userGuid)) {
+                        out.add(u);
+                        added++;
+                    }
+                }
+            }
+            String hc = ShadAuth.deepFindString(resp, "has_continue");
+            String next = ShadAuth.deepFindString(resp, "next_start_id");
+            boolean more = "true".equalsIgnoreCase(hc == null ? "" : hc) || "1".equals(hc);
+            if (!more || next == null || next.isEmpty() || next.equals(startId) || added == 0) {
+                break;
+            }
+            startId = next;
+        }
+        return out;
+    }
+
+    /** Group info by guid (getGroupInfo {group_guid}) — title enrichment. */
+    @Nullable
+    public static ShadModels.ShadChat getGroupInfo(@NonNull ShadAccount account, @NonNull String groupGuid)
+            throws ShadConfig.ShadException {
+        JSONObject input = new JSONObject();
+        try {
+            input.put("group_guid", groupGuid);
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad params", null);
+        }
+        JSONObject resp = ShadClient.request(ShadConfig.Method.GET_GROUP_INFO, input, account.session);
+        return ShadModels.ShadChat.fromJson(resp);
+    }
+
+    /** Channel info by guid (getChannelInfo {channel_guid}) — title enrichment. */
+    @Nullable
+    public static ShadModels.ShadChat getChannelInfo(@NonNull ShadAccount account, @NonNull String channelGuid)
+            throws ShadConfig.ShadException {
+        JSONObject input = new JSONObject();
+        try {
+            input.put("channel_guid", channelGuid);
+        } catch (Exception e) {
+            throw new ShadConfig.ShadException(ShadConfig.FailureKind.PROTOCOL, "bad params", null);
+        }
+        JSONObject resp = ShadClient.request(ShadConfig.Method.GET_CHANNEL_INFO, input, account.session);
+        return ShadModels.ShadChat.fromJson(resp);
     }
 
     @NonNull
